@@ -5,7 +5,21 @@
     <link rel="icon" type="image/svg+xml" href="/farmconnect-frontend/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>farmconnect-frontend</title>
-    <script type="module" crossorigin src="/farmconnect-frontend/assets/index-BkJv9YT5.js"></script>
+    <script>
+      (function () {
+        var params = new URLSearchParams(window.location.search);
+        var redirect = params.get("redirect");
+        if (redirect) {
+          try {
+            var url = new URL(window.location.origin + redirect);
+            window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+          } catch (e) {
+            window.history.replaceState(null, "", redirect);
+          }
+        }
+      })();
+    </script>
+    <script type="module" crossorigin src="/farmconnect-frontend/assets/index-DsUHN3Wt.js"></script>
     <link rel="stylesheet" crossorigin href="/farmconnect-frontend/assets/index-D0D0MiUc.css">
   </head>
   <body>

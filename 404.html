@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="refresh" content="0" />
+    <title>Redirecting...</title>
+    <script>
+      (function () {
+        var base = "/farmconnect-frontend/";
+        var redirectUrl = base + "index.html" + "?redirect=" + encodeURIComponent(window.location.pathname + window.location.search + window.location.hash);
+        window.location.replace(redirectUrl);
+      })();
+    </script>
+  </head>
+  <body>
+    Redirecting...
+  </body>
+</html>
