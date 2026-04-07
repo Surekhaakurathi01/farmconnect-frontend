@@ -1,21 +1,83 @@
-import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { FaUser, FaLock, FaUserTag, FaSeedling } from "react-icons/fa6";
-import { DEMO_CREDENTIALS, loginUser } from "../services/authService";
+import { loginUser, resendVerificationEmail } from "../services/authService";
+import { persistAuthSession } from "../services/apiClient";
+
+const ROLE_HOME_MAP = {
+  FARMER: "/farmer",
+  EXPERT: "/expert",
+  ADMIN: "/admin",
+  PUBLIC: "/public",
+};
+
+const normalizeEmail = (value) => value.trim().toLowerCase();
+const normalizeRole = (value) => (value || "").toUpperCase();
+
+const buildLoggedInUser = (responseData, fallbackEmail, fallbackRole) => ({
+  id: responseData?.id || responseData?.user?.id || null,
+  name: responseData?.fullName || responseData?.name || "",
+  email: responseData?.email || normalizeEmail(fallbackEmail),
+  role: normalizeRole(responseData?.role || fallbackRole),
+  isEmailVerified:
+    typeof responseData?.isEmailVerified === "boolean"
+      ? responseData.isEmailVerified
+      : typeof responseData?.emailVerified === "boolean"
+        ? responseData.emailVerified
+        : true,
+  accountStatus: String(responseData?.accountStatus || responseData?.status || "ACTIVE").toUpperCase(),
+  isAuthorized:
+    typeof responseData?.isAuthorized === "boolean"
+      ? responseData.isAuthorized
+      : String(responseData?.accountStatus || responseData?.status || "ACTIVE").toUpperCase() === "ACTIVE",
+  profile: responseData?.profile || {},
+});
+
+const getProfileStore = () => {
+  try {
+    return JSON.parse(localStorage.getItem("farmconnect_profiles") || "{}");
+  } catch {
+    return {};
+  }
+};
+
+const persistProfile = (user) => {
+  const profileStore = getProfileStore();
+  profileStore[user.email] = {
+    ...(profileStore[user.email] || {}),
+    name: user.name,
+    role: user.role,
+    ...(user.profile || {}),
+  };
+  localStorage.setItem("farmconnect_profiles", JSON.stringify(profileStore));
+};
 
 function Login() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("FARMER");
   const [error, setError] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pendingVerificationEmail, setPendingVerificationEmail] = useState("");
+  const [verificationInfo, setVerificationInfo] = useState("");
+
+  useEffect(() => {
+    if (searchParams.get("verified") === "1") {
+      setVerificationInfo("Email verified successfully. You can now sign in.");
+      navigate("/", { replace: true });
+    }
+  }, [navigate, searchParams]);
 
   const handleLogin = async (e) => {
     e.preventDefault();
     setError("");
+    setVerificationInfo("");
+    setPendingVerificationEmail("");
+    const normalizedEmail = normalizeEmail(email);
 
-    if (!email.trim() || !password) {
+    if (!normalizedEmail || !password) {
       setError("Please enter email and password.");
       return;
     }
@@ -24,34 +86,35 @@ function Login() {
 
     try {
       const response = await loginUser({
-        email: email.trim(),
+        email: normalizedEmail,
         password,
-        role,
       });
 
       const data = response?.data || {};
-      const user = {
-        name: data.name,
-        email: data.email || email.trim().toLowerCase(),
-        role: data.role || role,
-        profile: data.profile || {}
-      };
+      const user = buildLoggedInUser(data.user || data, normalizedEmail, role);
 
-      const profileStore = JSON.parse(localStorage.getItem("farmconnect_profiles") || "{}");
-      profileStore[user.email] = {
-        ...(profileStore[user.email] || {}),
-        name: user.name,
-        role: user.role,
-        ...(user.profile || {})
-      };
+      if (data.requiresEmailVerification || user.isEmailVerified === false) {
+        setPendingVerificationEmail(user.email || normalizedEmail);
+        setError("Please verify your email before logging in. Check your inbox for the verification link.");
+        return;
+      }
 
-      localStorage.setItem("user", JSON.stringify(user));
-      localStorage.setItem("farmconnect_profiles", JSON.stringify(profileStore));
+      if (!user.isAuthorized || user.accountStatus !== "ACTIVE") {
+        setError("Your account is not authorized to access this platform. Contact support.");
+        return;
+      }
 
-      if (user.role === "FARMER") navigate("/farmer");
-      else if (user.role === "EXPERT") navigate("/expert");
-      else if (user.role === "ADMIN") navigate("/admin");
-      else navigate("/public-dashboard");
+      if (!data.token) {
+        setError("Login failed: missing access token from server.");
+        return;
+      }
+
+      persistProfile(user);
+
+      persistAuthSession({ user, token: data.token });
+
+      navigate(ROLE_HOME_MAP[user.role] || "/public-dashboard");
+
     } catch (loginError) {
       const message =
         loginError?.response?.data?.message ||
@@ -63,21 +126,47 @@ function Login() {
     }
   };
 
+  const handleResendVerification = async () => {
+    if (!pendingVerificationEmail) {
+      return;
+    }
+
+    setVerificationInfo("");
+    setError("");
+
+    try {
+      const response = await resendVerificationEmail(pendingVerificationEmail);
+      const message =
+        response?.data?.message ||
+        "Verification email sent. Please check your inbox.";
+      setVerificationInfo(message);
+    } catch (resendError) {
+      const message =
+        resendError?.response?.data?.message ||
+        resendError?.message ||
+        "Could not resend verification email right now.";
+      setError(message);
+    }
+  };
+
   return (
     <div className="auth-page auth-page-login">
       <div className="auth-login-overlay" aria-hidden="true"></div>
 
       <div className="auth-container auth-container-login">
         <h2>Welcome Back</h2>
-        <p className="auth-subtitle">Sign in to continue managing your farm operations.</p>
+        <p className="auth-subtitle">Sign in with your registered email address to continue managing your farm operations.</p>
 
         <form onSubmit={handleLogin}>
           {error && <p className="auth-error">{error}</p>}
+          {verificationInfo && <p className="auth-success">{verificationInfo}</p>}
 
           <div className="input-group">
             <FaUser />
             <input
               type="email"
+              inputMode="email"
+              autoComplete="email"
               placeholder="Email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -98,7 +187,7 @@ function Login() {
 
           <div className="input-group">
             <FaUserTag />
-            <select value={role} onChange={(e) => setRole(e.target.value)}>
+            <select value={role} onChange={(e) => setRole(normalizeRole(e.target.value))}>
               <option value="FARMER">Farmer</option>
               <option value="EXPERT">Expert</option>
               <option value="ADMIN">Admin</option>
@@ -110,24 +199,11 @@ function Login() {
             {isSubmitting ? "Logging in..." : "Login"}
           </button>
 
-          <div className="demo-credentials-box">
-            <h4>Demo Credentials</h4>
-            {DEMO_CREDENTIALS.map((credential) => (
-              <button
-                key={credential.email}
-                type="button"
-                className="demo-credential-btn"
-                onClick={() => {
-                  setEmail(credential.email);
-                  setPassword(credential.password);
-                  setRole(credential.role);
-                  setError("");
-                }}
-              >
-                {credential.role} • {credential.email}
-              </button>
-            ))}
-          </div>
+          {pendingVerificationEmail && (
+            <button type="button" className="btn-secondary" onClick={handleResendVerification}>
+              Resend Verification Email
+            </button>
+          )}
 
           <p className="auth-switch-text">
             New user? <Link to="/register">Sign up first</Link>

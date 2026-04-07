@@ -1,110 +1,112 @@
 import { useEffect, useState } from "react";
 import Sidebar from "../components/Sidebar";
-
-const DEFAULT_OPPORTUNITIES = [
-  {
-    id: 1,
-    sector: "Agri Finance",
-    title: "Low-interest Crop Loan Camp",
-    description: "Partner banks are offering low-interest seasonal credit for small farmers.",
-    contact: "District Agri Office"
-  },
-  {
-    id: 2,
-    sector: "Agri Supply",
-    title: "Certified Seed Distribution Week",
-    description: "Verified seed suppliers are distributing region-specific high-yield seed varieties.",
-    contact: "State Seed Corporation"
-  },
-  {
-    id: 3,
-    sector: "Market Linkage",
-    title: "Farmer-Direct Buyer Meet",
-    description: "Connect farmers directly with wholesale buyers to improve farm-gate prices.",
-    contact: "Market Committee"
-  }
-];
-
-const DEFAULT_INITIATIVES = [
-  "Village soil-testing drive every Saturday",
-  "Water-saving irrigation awareness campaign",
-  "Farmer field school for pest scouting"
-];
+import {
+  createCropPurchaseRequest,
+  createPublicDiscussion,
+  fetchPublicPortalData,
+  getTipsWithFallback,
+} from "../services/publicPortalService";
 
 function PublicPortal() {
   const [activeSection, setActiveSection] = useState("study-content");
   const [tips, setTips] = useState([]);
+  const [opportunities, setOpportunities] = useState([]);
+  const [initiatives, setInitiatives] = useState([]);
   const [discussions, setDiscussions] = useState([]);
   const [directSalesListings, setDirectSalesListings] = useState([]);
+  const [experts, setExperts] = useState([]);
+  const [farmers, setFarmers] = useState([]);
   const [name, setName] = useState("");
   const [message, setMessage] = useState("");
   const [buyerName, setBuyerName] = useState("");
   const [buyerContact, setBuyerContact] = useState("");
   const [purchaseFeedback, setPurchaseFeedback] = useState("");
+  const [discussionFeedback, setDiscussionFeedback] = useState("");
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSubmittingDiscussion, setIsSubmittingDiscussion] = useState(false);
+  const [buyingListingId, setBuyingListingId] = useState(null);
+  const [loadError, setLoadError] = useState("");
+
+  const loadPortalData = async () => {
+    setIsLoading(true);
+    setLoadError("");
+
+    try {
+      const portalData = await fetchPublicPortalData();
+      setTips(Array.isArray(portalData.tips) ? portalData.tips : []);
+      setOpportunities(Array.isArray(portalData.opportunities) ? portalData.opportunities : []);
+      setInitiatives(Array.isArray(portalData.initiatives) ? portalData.initiatives : []);
+      setDiscussions(Array.isArray(portalData.discussions) ? portalData.discussions : []);
+      setDirectSalesListings(Array.isArray(portalData.directSalesListings) ? portalData.directSalesListings : []);
+      setExperts(Array.isArray(portalData.experts) ? portalData.experts : []);
+      setFarmers(Array.isArray(portalData.farmers) ? portalData.farmers : []);
+    } catch (error) {
+      setLoadError(
+        error?.response?.data?.message ||
+        error?.message ||
+        "Could not load public portal content right now. Please try again."
+      );
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const savedTips = JSON.parse(localStorage.getItem("expert_suggestions")) || [];
-    setTips(Array.isArray(savedTips) ? savedTips.slice(0, 6) : []);
-
-    const savedDiscussions = JSON.parse(localStorage.getItem("public_discussions")) || [];
-    setDiscussions(Array.isArray(savedDiscussions) ? savedDiscussions : []);
-
-    const savedListings = JSON.parse(localStorage.getItem("direct_crop_sales")) || [];
-    setDirectSalesListings(Array.isArray(savedListings) ? savedListings : []);
+    loadPortalData();
   }, []);
 
-  const postDiscussion = (e) => {
+  const postDiscussion = async (e) => {
     e.preventDefault();
+    setDiscussionFeedback("");
 
     if (!name.trim() || !message.trim()) {
       return;
     }
 
-    const newPost = {
-      id: Date.now(),
-      name: name.trim(),
-      message: message.trim(),
-      createdAt: new Date().toLocaleString()
-    };
-
-    const updated = [newPost, ...discussions];
-    setDiscussions(updated);
-    localStorage.setItem("public_discussions", JSON.stringify(updated));
-
-    setName("");
-    setMessage("");
+    setIsSubmittingDiscussion(true);
+    try {
+      const newPost = await createPublicDiscussion({ name, message });
+      setDiscussions((previousItems) => [newPost, ...previousItems]);
+      setName("");
+      setMessage("");
+    } catch (error) {
+      setDiscussionFeedback(
+        error?.response?.data?.message ||
+        error?.message ||
+        "Could not post your discussion right now."
+      );
+    } finally {
+      setIsSubmittingDiscussion(false);
+    }
   };
 
-  const buyCropListing = (listing) => {
+  const buyCropListing = async (listing) => {
     if (!buyerName.trim() || !buyerContact.trim()) {
       setPurchaseFeedback("Please enter your name and contact details to buy crops.");
       return;
     }
 
-    const purchaseRecord = {
-      id: Date.now(),
-      listingId: listing.id,
-      cropName: listing.cropName,
-      quantity: listing.quantity,
-      pricePerUnit: listing.pricePerUnit,
-      seller: listing.seller,
-      location: listing.location,
-      buyerName: buyerName.trim(),
-      buyerContact: buyerContact.trim(),
-      purchasedAt: new Date().toLocaleString()
-    };
+    setBuyingListingId(listing.id);
+    setPurchaseFeedback("");
 
-    const existingOrders = JSON.parse(localStorage.getItem("public_crop_orders")) || [];
-    const updatedOrders = [purchaseRecord, ...existingOrders];
-    localStorage.setItem("public_crop_orders", JSON.stringify(updatedOrders));
-
-    const updatedListings = directSalesListings.filter((item) => item.id !== listing.id);
-    setDirectSalesListings(updatedListings);
-    localStorage.setItem("direct_crop_sales", JSON.stringify(updatedListings));
-
-    setPurchaseFeedback(
-      `Purchase request sent for ${listing.cropName}. Farmer ${listing.seller} can now connect with you directly.`
-    );
+    try {
+      const result = await createCropPurchaseRequest({
+        listing,
+        buyerName,
+        buyerContact,
+        currentListings: directSalesListings,
+      });
+      setDirectSalesListings(result.updatedListings);
+      setPurchaseFeedback(result.message);
+    } catch (error) {
+      setPurchaseFeedback(
+        error?.response?.data?.message ||
+        error?.message ||
+        "Could not process purchase request right now."
+      );
+    } finally {
+      setBuyingListingId(null);
+    }
   };
 
   return (
@@ -135,11 +137,17 @@ function PublicPortal() {
         {activeSection === "study-content" && (
           <>
             <h2>Educational Content</h2>
+            {isLoading && <div className="notification-card">Loading educational content...</div>}
+            {loadError && !isLoading && (
+              <div className="notification-card">
+                <p>{loadError}</p>
+                <button type="button" className="btn-secondary" onClick={loadPortalData}>
+                  Retry
+                </button>
+              </div>
+            )}
             <div className="report-grid">
-              {(tips.length > 0
-                ? tips
-                : [{ id: "fallback", title: "Awareness content will appear here", suggestion: "Experts can publish educational tips for public learning.", expert: "FarmConnect" }]
-              ).map((tip) => (
+              {getTipsWithFallback(tips).map((tip) => (
                 <div key={tip.id} className="report-card">
                   <h4>{tip.title}</h4>
                   <p>{tip.suggestion}</p>
@@ -150,7 +158,7 @@ function PublicPortal() {
 
             <h2>Opportunities Across Sectors</h2>
             <div className="report-grid">
-              {DEFAULT_OPPORTUNITIES.map((item) => (
+              {opportunities.map((item) => (
                 <div key={item.id} className="report-card">
                   <h4>{item.title}</h4>
                   <p><strong>Sector:</strong> {item.sector}</p>
@@ -159,6 +167,36 @@ function PublicPortal() {
                 </div>
               ))}
             </div>
+
+            <h2>Available Experts</h2>
+            {experts.length === 0 ? (
+              <div className="notification-card">No experts listed currently.</div>
+            ) : (
+              <div className="report-grid">
+                {experts.map((expert) => (
+                  <div key={expert.id || expert.email} className="report-card">
+                    <h4>{expert.fullName || expert.name || "Expert"}</h4>
+                    <p>{expert.specialization || "Agriculture Expert"}</p>
+                    <small>{expert.email || "No email available"}</small>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <h2>Registered Farmers</h2>
+            {farmers.length === 0 ? (
+              <div className="notification-card">No farmers listed currently.</div>
+            ) : (
+              <div className="report-grid">
+                {farmers.map((farmer) => (
+                  <div key={farmer.id || farmer.email} className="report-card">
+                    <h4>{farmer.fullName || farmer.name || "Farmer"}</h4>
+                    <p>{farmer.location || "Location not available"}</p>
+                    <small>{farmer.email || "No email available"}</small>
+                  </div>
+                ))}
+              </div>
+            )}
 
             <h2>New in FarmConnect: Direct Crop Selling</h2>
             <div className="report-card">
@@ -174,7 +212,7 @@ function PublicPortal() {
 
             <h2>Farming Initiatives</h2>
             <div className="report-card">
-              {DEFAULT_INITIATIVES.map((initiative) => (
+              {initiatives.map((initiative) => (
                 <div key={initiative} className="report-detail-row">
                   <span>{initiative}</span>
                 </div>
@@ -238,9 +276,10 @@ function PublicPortal() {
                   <button
                     type="button"
                     className="btn-secondary public-buy-btn"
+                    disabled={buyingListingId === listing.id}
                     onClick={() => buyCropListing(listing)}
                   >
-                    Buy Now
+                    {buyingListingId === listing.id ? "Processing..." : "Buy Now"}
                   </button>
                 </div>
               ))}
@@ -265,8 +304,14 @@ function PublicPortal() {
                 onChange={(e) => setMessage(e.target.value)}
                 required
               />
-              <button type="submit">Post Discussion</button>
+              <button type="submit" disabled={isSubmittingDiscussion}>
+                {isSubmittingDiscussion ? "Posting..." : "Post Discussion"}
+              </button>
             </form>
+            {discussionFeedback && <p className="query-feedback-text">{discussionFeedback}</p>}
+            {isSubmittingDiscussion && (
+              <div className="notification-card">Posting your discussion...</div>
+            )}
 
             {discussions.length === 0 && (
               <div className="notification-card">No public discussions yet. Start the first one.</div>

@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import { FaChartLine, FaEnvelopeOpenText, FaFileLines, FaUser, FaBell, FaRightFromBracket, FaLightbulb } from "react-icons/fa6";
+import { deleteExpertQuery, fetchExpertOwnAdvice, fetchExpertQueries, fetchExpertSuggestions, submitQueryReply, createExpertSuggestion, updateSuggestionLikes } from "../services/expertQueryService";
 
 const DASHBOARD_VIEWS = ["All Queries", "Pending Focus", "Replied Focus"];
 const CHART_METRICS = [
@@ -94,92 +95,42 @@ const DEFAULT_EXPERT_SUGGESTIONS = [
   }
 ];
 
-const EXPERT_PROFILES = [
-  {
-    id: "priya",
-    name: "Dr. Priya Sharma",
-    email: "priya.expert@farmconnect.com",
-    phone: "+91 9876543210",
-    specialization: "Crop Diseases & Pest Management",
-    experience: "8 Years",
-    education: "PhD in Agricultural Science",
-    location: "Bangalore, Karnataka",
-    rating: 4.8,
-    languages: "English, Hindi, Kannada",
-    joinedDate: "March 2023",
-    certifications: ["Plant Pathology", "Integrated Pest Management", "Organic Farming"],
-    expertise: ["Rice", "Wheat", "Cotton", "Vegetables"],
-    avatar: "https://i.pravatar.cc/150?img=47"
-  },
-  {
-    id: "arjun",
-    name: "Dr. Arjun Reddy",
-    email: "arjun.expert@farmconnect.com",
-    phone: "+91 9845012399",
-    specialization: "Soil Health & Irrigation Management",
-    experience: "10 Years",
-    education: "MSc in Soil Science",
-    location: "Hyderabad, Telangana",
-    rating: 4.7,
-    languages: "English, Telugu, Hindi",
-    joinedDate: "June 2022",
-    certifications: ["Soil Testing", "Precision Irrigation", "Sustainable Farming"],
-    expertise: ["Millets", "Pulses", "Groundnut", "Maize"],
-    avatar: "https://i.pravatar.cc/150?img=58"
-  },
-  {
-    id: "meera",
-    name: "Dr. Meera Nair",
-    email: "meera.expert@farmconnect.com",
-    phone: "+91 9880011122",
-    specialization: "Integrated Nutrient Management",
-    experience: "9 Years",
-    education: "PhD in Agronomy",
-    location: "Kochi, Kerala",
-    rating: 4.9,
-    languages: "English, Malayalam, Hindi",
-    joinedDate: "January 2023",
-    certifications: ["Soil Nutrition", "Organic Inputs", "Sustainable Agronomy"],
-    expertise: ["Coconut", "Banana", "Vegetables", "Spices"],
-    avatar: "https://i.pravatar.cc/150?img=44"
-  },
-  {
-    id: "vikram",
-    name: "Dr. Vikram Chauhan",
-    email: "vikram.expert@farmconnect.com",
-    phone: "+91 9797008899",
-    specialization: "Pest Surveillance & Field Diagnostics",
-    experience: "12 Years",
-    education: "MSc in Entomology",
-    location: "Jaipur, Rajasthan",
-    rating: 4.6,
-    languages: "Hindi, English",
-    joinedDate: "November 2022",
-    certifications: ["IPM Advanced", "Field Monitoring", "Bio-control Methods"],
-    expertise: ["Cotton", "Pulses", "Mustard", "Groundnut"],
-    avatar: "https://i.pravatar.cc/150?img=67"
-  },
-  {
-    id: "sana",
-    name: "Dr. Sana Qureshi",
-    email: "sana.expert@farmconnect.com",
-    phone: "+91 9654301122",
-    specialization: "Irrigation Scheduling & Water Efficiency",
-    experience: "7 Years",
-    education: "MTech in Water Resources",
-    location: "Pune, Maharashtra",
-    rating: 4.7,
-    languages: "English, Marathi, Urdu",
-    joinedDate: "April 2024",
-    certifications: ["Micro-Irrigation", "Water Audits", "Climate-Smart Farming"],
-    expertise: ["Sugarcane", "Onion", "Grapes", "Tomato"],
-    avatar: "https://i.pravatar.cc/150?img=38"
+const getRegisteredProfilesStore = () => {
+  try {
+    return JSON.parse(localStorage.getItem("farmconnect_profiles") || "{}");
+  } catch {
+    return {};
   }
-];
+};
+
+const buildExpertProfile = (loggedInUser) => {
+  const email = String(loggedInUser?.email || "").toLowerCase();
+  const profileStore = getRegisteredProfilesStore();
+  const registeredProfile = profileStore[email] || {};
+
+  return {
+    id: loggedInUser?.id || email || "expert",
+    name: loggedInUser?.name || registeredProfile.name || "Expert",
+    email: loggedInUser?.email || "",
+    phone: loggedInUser?.phone || registeredProfile.phone || "Not provided",
+    specialization: registeredProfile.specialization || "Not provided",
+    experience: registeredProfile.experienceYears ? `${registeredProfile.experienceYears} Years` : "Not provided",
+    education: registeredProfile.qualification || "Not provided",
+    location: registeredProfile.location || loggedInUser?.location || "Not provided",
+    rating: 0,
+    languages: registeredProfile.languages || "Not provided",
+    joinedDate: "Registered User",
+    certifications: Array.isArray(registeredProfile.certifications) ? registeredProfile.certifications : [],
+    expertise: Array.isArray(registeredProfile.expertise) ? registeredProfile.expertise : [],
+    avatar: "https://i.pravatar.cc/150?img=47",
+  };
+};
 
 function ExpertDashboard() {
   const [activeSection, setActiveSection] = useState("dashboard");
   const [queries, setQueries] = useState([]);
+  const [isQueryLoading, setIsQueryLoading] = useState(true);
+  const [queryLoadError, setQueryLoadError] = useState("");
   const [showNotifications, setShowNotifications] = useState(false);
   const [dashboardView, setDashboardView] = useState(DASHBOARD_VIEWS[0]);
   const [dashboardSearch, setDashboardSearch] = useState("");
@@ -191,7 +142,6 @@ function ExpertDashboard() {
   const [reportPeriod, setReportPeriod] = useState(REPORT_PERIODS[1]);
   const [reportView, setReportView] = useState(REPORT_VIEWS[0]);
   const [reportSort, setReportSort] = useState("Highest First");
-  const [selectedExpertId, setSelectedExpertId] = useState(EXPERT_PROFILES[0].id);
   const [queryStatusFilter, setQueryStatusFilter] = useState("All");
   const [queryCategoryFilter, setQueryCategoryFilter] = useState("All");
   const [queryPriorityFilter, setQueryPriorityFilter] = useState("All");
@@ -199,26 +149,71 @@ function ExpertDashboard() {
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [editedProfile, setEditedProfile] = useState({});
   const [suggestions, setSuggestions] = useState([]);
+  const [isSuggestionsLoading, setIsSuggestionsLoading] = useState(true);
+  const [suggestionsLoadError, setSuggestionsLoadError] = useState("");
+  const [isPostingSuggestion, setIsPostingSuggestion] = useState(false);
   const [newSuggestionTitle, setNewSuggestionTitle] = useState("");
   const [newSuggestionCategory, setNewSuggestionCategory] = useState("Pest Control");
   const [newSuggestionText, setNewSuggestionText] = useState("");
+  const [isReplying, setIsReplying] = useState(false);
+  const [replyingQueryId, setReplyingQueryId] = useState(null);
+  const [isDeletingQueryId, setIsDeletingQueryId] = useState(null);
+  const [ownAdviceHistory, setOwnAdviceHistory] = useState([]);
 
-  const expertProfile =
-    EXPERT_PROFILES.find((profile) => profile.id === selectedExpertId) || EXPERT_PROFILES[0];
+  const loggedInUser = JSON.parse(localStorage.getItem("user") || "null") || {};
+
+  const expertProfile = buildExpertProfile(loggedInUser);
+
+  const loadQueries = async () => {
+    setIsQueryLoading(true);
+    setQueryLoadError("");
+    try {
+      const loadedQueries = await fetchExpertQueries();
+      setQueries(Array.isArray(loadedQueries) ? loadedQueries : []);
+    } catch (error) {
+      setQueryLoadError(error?.response?.data?.message || error?.message || "Could not load queries");
+    } finally {
+      setIsQueryLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const savedQueries = JSON.parse(localStorage.getItem("queries_Farmer")) || [];
-    setQueries(Array.isArray(savedQueries) ? savedQueries : []);
+    loadQueries();
   }, []);
 
-  useEffect(() => {
-    const savedSuggestions = JSON.parse(localStorage.getItem("expert_suggestions")) || [];
-    if (savedSuggestions.length > 0) {
-      setSuggestions(savedSuggestions);
-    } else {
-      setSuggestions(DEFAULT_EXPERT_SUGGESTIONS);
-      localStorage.setItem("expert_suggestions", JSON.stringify(DEFAULT_EXPERT_SUGGESTIONS));
+  const loadOwnAdvice = async () => {
+    if (!loggedInUser.id) {
+      setOwnAdviceHistory([]);
+      return;
     }
+
+    try {
+      const history = await fetchExpertOwnAdvice(loggedInUser.id);
+      setOwnAdviceHistory(Array.isArray(history) ? history : []);
+    } catch {
+      setOwnAdviceHistory([]);
+    }
+  };
+
+  useEffect(() => {
+    loadOwnAdvice();
+  }, []);
+
+  const loadSuggestions = async () => {
+    setIsSuggestionsLoading(true);
+    setSuggestionsLoadError("");
+    try {
+      const loadedSuggestions = await fetchExpertSuggestions(DEFAULT_EXPERT_SUGGESTIONS);
+      setSuggestions(Array.isArray(loadedSuggestions) ? loadedSuggestions : []);
+    } catch (error) {
+      setSuggestionsLoadError(error?.response?.data?.message || error?.message || "Could not load suggestions");
+    } finally {
+      setIsSuggestionsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadSuggestions();
   }, []);
 
   useEffect(() => {
@@ -266,13 +261,38 @@ function ExpertDashboard() {
     }));
   };
 
-  const replyToQuery = (id, replyText) => {
+  const replyToQuery = async (id, replyText) => {
     if (!replyText || replyText.trim() === "") return;
-    const updated = queries.map(q =>
-      q.id === id ? { ...q, reply: replyText, status: "Replied" } : q
-    );
-    setQueries(updated);
-    localStorage.setItem("queries_Farmer", JSON.stringify(updated));
+    setIsReplying(true);
+    setReplyingQueryId(id);
+    try {
+      const result = await submitQueryReply(id, replyText);
+      if (result.success) {
+        setQueries(result.updatedQueries);
+        loadOwnAdvice();
+      } else {
+        alert(result?.message || "Failed to submit reply. Please try again.");
+      }
+    } catch (error) {
+      alert(error?.message || "Error submitting reply. Please try again.");
+    } finally {
+      setIsReplying(false);
+      setReplyingQueryId(null);
+    }
+  };
+
+  const removeQuery = async (id) => {
+    setIsDeletingQueryId(id);
+    try {
+      const result = await deleteExpertQuery(id);
+      if (result.success) {
+        setQueries(result.updatedQueries);
+      }
+    } catch (error) {
+      alert(error?.message || "Could not delete request.");
+    } finally {
+      setIsDeletingQueryId(null);
+    }
   };
 
   const openEditProfile = () => {
@@ -298,7 +318,7 @@ function ExpertDashboard() {
     setEditedProfile({});
   };
 
-  const addSuggestion = (e) => {
+  const addSuggestion = async (e) => {
     e.preventDefault();
     
     if (!newSuggestionTitle.trim() || !newSuggestionText.trim()) {
@@ -306,32 +326,41 @@ function ExpertDashboard() {
       return;
     }
 
-    const newSuggestion = {
-      id: Date.now(),
-      title: newSuggestionTitle.trim(),
-      category: newSuggestionCategory,
-      suggestion: newSuggestionText.trim(),
-      expert: expertProfile.name,
-      date: new Date().toISOString().split('T')[0],
-      likes: 0
-    };
-
-    const updatedSuggestions = [newSuggestion, ...suggestions];
-    setSuggestions(updatedSuggestions);
-    localStorage.setItem("expert_suggestions", JSON.stringify(updatedSuggestions));
-
-    // Reset form
-    setNewSuggestionTitle("");
-    setNewSuggestionText("");
-    setNewSuggestionCategory("Pest Control");
+    setIsPostingSuggestion(true);
+    try {
+      const result = await createExpertSuggestion(
+        {
+          title: newSuggestionTitle,
+          category: newSuggestionCategory,
+          suggestion: newSuggestionText
+        },
+        expertProfile.name
+      );
+      if (result.success) {
+        setSuggestions(result.allSuggestions);
+        // Reset form
+        setNewSuggestionTitle("");
+        setNewSuggestionText("");
+        setNewSuggestionCategory("Pest Control");
+      } else {
+        alert("Failed to post suggestion. Please try again.");
+      }
+    } catch (error) {
+      alert(error?.message || "Error posting suggestion. Please try again.");
+    } finally {
+      setIsPostingSuggestion(false);
+    }
   };
 
-  const likeSuggestion = (id) => {
-    const updatedSuggestions = suggestions.map(s =>
-      s.id === id ? { ...s, likes: s.likes + 1 } : s
-    );
-    setSuggestions(updatedSuggestions);
-    localStorage.setItem("expert_suggestions", JSON.stringify(updatedSuggestions));
+  const likeSuggestion = async (id) => {
+    try {
+      const result = await updateSuggestionLikes(id, 1);
+      if (result.success) {
+        setSuggestions(result.updatedSuggestions);
+      }
+    } catch (error) {
+      console.error("Error liking suggestion:", error);
+    }
   };
 
   const totalQueries = queries.length;
@@ -613,7 +642,8 @@ function ExpertDashboard() {
 
           <li
             onClick={() => {
-              localStorage.removeItem("role");
+              localStorage.removeItem("user");
+              localStorage.removeItem("token");
               window.location.href = "/";
             }}
           >
@@ -695,6 +725,10 @@ function ExpertDashboard() {
               <div className="report-card">
                 <h4>Tips Published</h4>
                 <h3>{displayTipsPublished}</h3>
+              </div>
+              <div className="report-card">
+                <h4>My Advice History</h4>
+                <h3>{ownAdviceHistory.length}</h3>
               </div>
             </div>
 
@@ -784,7 +818,20 @@ function ExpertDashboard() {
               </div>
             </div>
 
-            {expertFilteredQueries.length === 0 && (
+            {isQueryLoading && (
+              <div className="notification-card">
+                <p>Loading farmer queries...</p>
+              </div>
+            )}
+
+            {queryLoadError && !isQueryLoading && (
+              <div className="notification-card" style={{borderLeft: "4px solid #ff6b6b"}}>
+                <p>{queryLoadError}</p>
+                <button onClick={loadQueries} className="btn-secondary">Retry</button>
+              </div>
+            )}
+
+            {!isQueryLoading && expertFilteredQueries.length === 0 && (
               <div className="query-card">
                 <p>No queries match your selected filters.</p>
               </div>
@@ -833,6 +880,7 @@ function ExpertDashboard() {
                           type="button"
                           className="template-btn"
                           onClick={() => applyTemplateToQuery(q.id, template.text)}
+                          disabled={isReplying && replyingQueryId === q.id}
                         >
                           {template.label}
                         </button>
@@ -847,8 +895,11 @@ function ExpertDashboard() {
                         setReplyDraftById((prev) => ({ ...prev, [q.id]: e.target.value }))
                       }
                       required
+                      disabled={isReplying && replyingQueryId === q.id}
                     />
-                    <button type="submit" className="btn-primary">Submit Reply</button>
+                    <button type="submit" className="btn-primary" disabled={isReplying && replyingQueryId === q.id}>
+                      {isReplying && replyingQueryId === q.id ? "Submitting..." : "Submit Reply"}
+                    </button>
                   </form>
                 )}
 
@@ -857,6 +908,15 @@ function ExpertDashboard() {
                     <p><strong>Your Reply:</strong> {q.reply}</p>
                   </div>
                 )}
+
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={isDeletingQueryId === q.id}
+                  onClick={() => removeQuery(q.id)}
+                >
+                  {isDeletingQueryId === q.id ? "Deleting..." : "Delete Request"}
+                </button>
               </div>
             ))}
           </>
@@ -972,6 +1032,7 @@ function ExpertDashboard() {
                       value={newSuggestionTitle}
                       onChange={(e) => setNewSuggestionTitle(e.target.value)}
                       required
+                      disabled={isPostingSuggestion}
                     />
                   </label>
                   
@@ -980,6 +1041,7 @@ function ExpertDashboard() {
                     <select
                       value={newSuggestionCategory}
                       onChange={(e) => setNewSuggestionCategory(e.target.value)}
+                      disabled={isPostingSuggestion}
                     >
                       <option>Pest Control</option>
                       <option>Soil Health</option>
@@ -999,14 +1061,31 @@ function ExpertDashboard() {
                     onChange={(e) => setNewSuggestionText(e.target.value)}
                     rows="4"
                     required
+                    disabled={isPostingSuggestion}
                   />
                 </label>
 
-                <button type="submit" className="btn-primary">📤 Post Suggestion</button>
+                <button type="submit" className="btn-primary" disabled={isPostingSuggestion}>
+                  {isPostingSuggestion ? "📤 Posting..." : "📤 Post Suggestion"}
+                </button>
               </form>
             </div>
 
+            {isSuggestionsLoading && (
+              <div className="notification-card">
+                <p>Loading suggestions...</p>
+              </div>
+            )}
+
+            {suggestionsLoadError && !isSuggestionsLoading && (
+              <div className="notification-card" style={{borderLeft: "4px solid #ff6b6b"}}>
+                <p>{suggestionsLoadError}</p>
+                <button onClick={loadSuggestions} className="btn-secondary">Retry</button>
+              </div>
+            )}
+
             {/* Suggestions List */}
+            {!isSuggestionsLoading && (
             <div className="suggestions-grid">
               {suggestions.map((suggestion) => (
                 <div key={suggestion.id} className="suggestion-card">
@@ -1033,6 +1112,7 @@ function ExpertDashboard() {
                 </div>
               ))}
             </div>
+            )}
           </>
         )}
 
@@ -1044,19 +1124,6 @@ function ExpertDashboard() {
                 src="https://images.unsplash.com/photo-1581092160562-40aa08e78837?auto=format&fit=crop&w=1200&q=80"
                 alt=""
               />
-            </div>
-
-            <div className="expert-options-bar profile-selector-row">
-              <select
-                value={selectedExpertId}
-                onChange={(e) => setSelectedExpertId(e.target.value)}
-              >
-                {EXPERT_PROFILES.map((profile) => (
-                  <option key={profile.id} value={profile.id}>
-                    {profile.name}
-                  </option>
-                ))}
-              </select>
             </div>
 
             <div className="profile-container">
@@ -1073,7 +1140,7 @@ function ExpertDashboard() {
                     <h3>{expertProfile.name}</h3>
                     <p className="profile-subtitle">{expertProfile.specialization}</p>
                     <div className="rating-display">
-                      ⭐ {expertProfile.rating} / 5.0
+                      ⭐ {expertProfile.rating || "N/A"} / 5.0
                     </div>
                   </div>
                 </div>

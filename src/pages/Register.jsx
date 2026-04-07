@@ -1,87 +1,155 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Link } from "react-router-dom";
-import { FaUser, FaEnvelope, FaLock, FaLeaf } from "react-icons/fa6";
+import { FaUser, FaEnvelope, FaLock, FaLeaf, FaPhone, FaLocationDot } from "react-icons/fa6";
 import { FaUserTag } from "react-icons/fa6";
 import { registerUser } from "../services/authService";
 
+const normalizeEmail = (value) => value.trim().toLowerCase();
+const normalizeRole = (value) => (value || "").toUpperCase();
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const REGISTER_ROLES = ["FARMER", "EXPERT", "ADMIN", "PUBLIC"];
+
+const getProfileStore = () => {
+  try {
+    return JSON.parse(localStorage.getItem("farmconnect_profiles") || "{}");
+  } catch {
+    return {};
+  }
+};
+
+const buildProfileByRole = (role, values) => {
+  return {
+    role,
+    phone: String(values.phone || "").trim(),
+    location: String(values.location || "").trim(),
+  };
+};
+
+const validateRegisterForm = (formData) => {
+  const errors = {};
+  const fullName = String(formData.fullName || "").trim();
+  const email = normalizeEmail(formData.email || "");
+  const password = String(formData.password || "");
+  const confirmPassword = String(formData.confirmPassword || "");
+  const phone = String(formData.phone || "").trim();
+  const location = String(formData.location || "").trim();
+  const role = normalizeRole(formData.role || "");
+
+  if (!fullName) {
+    errors.fullName = "Full name is required.";
+  }
+
+  if (!email) {
+    errors.email = "Email is required.";
+  } else if (!EMAIL_REGEX.test(email)) {
+    errors.email = "Please enter a valid email address.";
+  }
+
+  if (!password) {
+    errors.password = "Password is required.";
+  } else if (password.length < 6) {
+    errors.password = "Password must be at least 6 characters.";
+  }
+
+  if (!confirmPassword) {
+    errors.confirmPassword = "Please confirm your password.";
+  } else if (password !== confirmPassword) {
+    errors.confirmPassword = "Passwords do not match.";
+  }
+
+  if (!phone) {
+    errors.phone = "Phone is required.";
+  }
+
+  if (!location) {
+    errors.location = "Location is required.";
+  }
+
+  if (!REGISTER_ROLES.includes(role)) {
+    errors.role = "Please select a valid role.";
+  }
+
+  return errors;
+};
+
 function Register() {
   const navigate = useNavigate();
-  const [name, setName] = useState("");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [role, setRole] = useState("FARMER");
+  const [formData, setFormData] = useState({
+    fullName: "",
+    email: "",
+    password: "",
+    confirmPassword: "",
+    phone: "",
+    role: "FARMER",
+    location: "",
+  });
+  const [fieldErrors, setFieldErrors] = useState({});
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [location, setLocation] = useState("");
-  const [farmSize, setFarmSize] = useState("");
-  const [cropTypes, setCropTypes] = useState("");
-  const [specialization, setSpecialization] = useState("");
-  const [experienceYears, setExperienceYears] = useState("");
-  const [qualification, setQualification] = useState("");
+
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setFormData((prev) => ({
+      ...prev,
+      [name]: name === "role" ? normalizeRole(value) : value,
+    }));
+    setFieldErrors((prev) => ({
+      ...prev,
+      [name]: "",
+    }));
+    setError("");
+  };
 
   const handleRegister = async (e) => {
     e.preventDefault();
     setError("");
     setSuccess("");
+    setFieldErrors({});
 
-    if (!name.trim() || !email.trim() || !password) {
-      setError("Please fill all fields.");
+    const normalizedName = formData.fullName.trim();
+    const normalizedEmail = normalizeEmail(formData.email);
+    const normalizedRole = normalizeRole(formData.role);
+    const validationErrors = validateRegisterForm(formData);
+
+    if (Object.keys(validationErrors).length > 0) {
+      setFieldErrors(validationErrors);
       return;
-    }
-
-    if (role === "FARMER") {
-      if (!location.trim() || !farmSize.trim() || !cropTypes.trim()) {
-        setError("For Farmer registration, please fill location, farm size and crop types.");
-        return;
-      }
-    }
-
-    if (role === "EXPERT") {
-      if (!specialization.trim() || !experienceYears.trim() || !qualification.trim()) {
-        setError("For Expert registration, please fill specialization, experience and qualification.");
-        return;
-      }
     }
 
     setIsSubmitting(true);
 
     try {
-      const profile =
-        role === "FARMER"
-          ? {
-              location: location.trim(),
-              farmSize: farmSize.trim(),
-              cropTypes: cropTypes.trim()
-            }
-          : role === "EXPERT"
-            ? {
-                specialization: specialization.trim(),
-                experienceYears: experienceYears.trim(),
-                qualification: qualification.trim()
-              }
-            : {};
+      const registrationPayload = {
+        fullName: normalizedName,
+        email: normalizedEmail,
+        password: formData.password,
+        phone: String(formData.phone || "").trim(),
+        location: String(formData.location || "").trim(),
+        role: normalizedRole,
+      };
 
-      await registerUser({
-        name: name.trim(),
-        email: email.trim(),
-        password,
-        role,
-        profile
+      await registerUser(registrationPayload);
+
+      const profileStore = getProfileStore();
+      const emailKey = normalizedEmail;
+      const profile = buildProfileByRole(normalizedRole, {
+        phone: formData.phone,
+        location: formData.location,
       });
 
-      const emailKey = email.trim().toLowerCase();
-      const profileStore = JSON.parse(localStorage.getItem("farmconnect_profiles") || "{}");
       profileStore[emailKey] = {
-        name: name.trim(),
-        role,
+        name: normalizedName,
+        role: normalizedRole,
+        phone: profile.phone,
+        location: profile.location,
         ...profile
       };
       localStorage.setItem("farmconnect_profiles", JSON.stringify(profileStore));
 
-      setSuccess("Registered successfully. Please login.");
-      setTimeout(() => navigate("/"), 800);
+      setSuccess("Registration successful. Please verify your email before login.");
+      setTimeout(() => navigate("/"), 1400);
     } catch (registerError) {
       const message =
         registerError?.response?.data?.message ||
@@ -109,42 +177,87 @@ function Register() {
             <FaUser />
             <input
               type="text"
+              name="fullName"
               placeholder="Full Name"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
+              value={formData.fullName}
+              onChange={handleChange}
               required
             />
           </div>
+          {fieldErrors.fullName && <p className="auth-field-error">{fieldErrors.fullName}</p>}
 
           <div className="input-group">
             <FaEnvelope />
             <input
               type="email"
+              name="email"
               placeholder="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
+              value={formData.email}
+              onChange={handleChange}
               required
             />
           </div>
+          {fieldErrors.email && <p className="auth-field-error">{fieldErrors.email}</p>}
 
           <div className="input-group">
             <FaLock />
             <input
               type="password"
+              name="password"
               placeholder="Password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              value={formData.password}
+              onChange={handleChange}
               required
             />
           </div>
+          {fieldErrors.password && <p className="auth-field-error">{fieldErrors.password}</p>}
+
+          <div className="input-group">
+            <FaLock />
+            <input
+              type="password"
+              name="confirmPassword"
+              placeholder="Confirm Password"
+              value={formData.confirmPassword}
+              onChange={handleChange}
+              required
+            />
+          </div>
+          {fieldErrors.confirmPassword && <p className="auth-field-error">{fieldErrors.confirmPassword}</p>}
+
+          <div className="input-group">
+            <FaPhone />
+            <input
+              type="tel"
+              name="phone"
+              placeholder="Phone Number"
+              value={formData.phone}
+              onChange={handleChange}
+              required
+            />
+          </div>
+          {fieldErrors.phone && <p className="auth-field-error">{fieldErrors.phone}</p>}
+
+          <div className="input-group">
+            <FaLocationDot />
+            <input
+              type="text"
+              name="location"
+              placeholder="Location"
+              value={formData.location}
+              onChange={handleChange}
+              required
+            />
+          </div>
+          {fieldErrors.location && <p className="auth-field-error">{fieldErrors.location}</p>}
 
           <div className="input-group">
             <FaUserTag />
             <select
-              value={role}
+              name="role"
+              value={formData.role}
               onChange={(e) => {
-                setRole(e.target.value);
-                setError("");
+                handleChange(e);
               }}
             >
               <option value="FARMER">Farmer</option>
@@ -153,81 +266,7 @@ function Register() {
               <option value="PUBLIC">Public</option>
             </select>
           </div>
-
-          {role === "FARMER" && (
-            <>
-              <div className="input-group">
-                <FaLeaf />
-                <input
-                  type="text"
-                  placeholder="Farm Location"
-                  value={location}
-                  onChange={(e) => setLocation(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="input-group">
-                <FaLeaf />
-                <input
-                  type="text"
-                  placeholder="Farm Size (e.g., 5 Acres)"
-                  value={farmSize}
-                  onChange={(e) => setFarmSize(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="input-group">
-                <FaLeaf />
-                <input
-                  type="text"
-                  placeholder="Crop Types (e.g., Rice, Tomato)"
-                  value={cropTypes}
-                  onChange={(e) => setCropTypes(e.target.value)}
-                  required
-                />
-              </div>
-            </>
-          )}
-
-          {role === "EXPERT" && (
-            <>
-              <div className="input-group">
-                <FaLeaf />
-                <input
-                  type="text"
-                  placeholder="Specialization"
-                  value={specialization}
-                  onChange={(e) => setSpecialization(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="input-group">
-                <FaLeaf />
-                <input
-                  type="number"
-                  min="0"
-                  placeholder="Experience (Years)"
-                  value={experienceYears}
-                  onChange={(e) => setExperienceYears(e.target.value)}
-                  required
-                />
-              </div>
-
-              <div className="input-group">
-                <FaLeaf />
-                <input
-                  type="text"
-                  placeholder="Qualification"
-                  value={qualification}
-                  onChange={(e) => setQualification(e.target.value)}
-                  required
-                />
-              </div>
-            </>
-          )}
+          {fieldErrors.role && <p className="auth-field-error">{fieldErrors.role}</p>}
 
           <button type="submit" disabled={isSubmitting}>
             {isSubmitting ? "Registering..." : "Register"}

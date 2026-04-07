@@ -1,5 +1,8 @@
 import { useState, useEffect } from "react";
 import Sidebar from "../components/Sidebar";
+import { fetchFarmerQueries, submitFarmerQuery } from "../services/farmerQueryService";
+import { createProduct, deleteProduct, fetchFarmerProducts, updateProduct } from "../services/productService";
+import { apiClient, persistAuthSession, getStoredToken } from "../services/apiClient";
 
 const QUERY_CATEGORIES = [
   "Pest Control",
@@ -170,6 +173,73 @@ const FARMER_PROFILES = [
   }
 ];
 
+const normalizeEmail = (value) => String(value || "").trim().toLowerCase();
+
+const parseCropTypes = (cropTypes) => {
+  if (Array.isArray(cropTypes)) {
+    return cropTypes.filter(Boolean);
+  }
+  if (typeof cropTypes === "string") {
+    return cropTypes.split(",").map((crop) => crop.trim()).filter(Boolean);
+  }
+  return [];
+};
+
+const buildFallbackFarmerProfile = (loggedInUser) => {
+  const profileStore = JSON.parse(localStorage.getItem("farmconnect_profiles") || "{}");
+  const emailKey = normalizeEmail(loggedInUser?.email);
+  const registeredProfile = emailKey ? (profileStore[emailKey] || {}) : {};
+  const matchedProfile = FARMER_PROFILES.find(
+    (farmer) => normalizeEmail(farmer.email) === emailKey
+  );
+
+  const parsedCropTypes = parseCropTypes(registeredProfile.cropTypes);
+
+  if (matchedProfile) {
+    return {
+      ...matchedProfile,
+      name: loggedInUser?.name || matchedProfile.name,
+      email: loggedInUser?.email || matchedProfile.email,
+      phone: loggedInUser?.phone || registeredProfile.phone || matchedProfile.phone,
+      location: loggedInUser?.location || registeredProfile.location || matchedProfile.location,
+      farmSize: registeredProfile.farmSize || matchedProfile.farmSize,
+      address: registeredProfile.address || matchedProfile.address,
+      cropTypes: parsedCropTypes.length > 0 ? parsedCropTypes : matchedProfile.cropTypes,
+    };
+  }
+
+  return {
+    ...FARMER_PROFILES[0],
+    id: loggedInUser?.id || "current-user",
+    name: loggedInUser?.name || "Farmer User",
+    email: loggedInUser?.email || "farmer@example.com",
+    phone: loggedInUser?.phone || registeredProfile.phone || "Not provided",
+    location: loggedInUser?.location || registeredProfile.location || "Not provided",
+    farmSize: registeredProfile.farmSize || "Not provided",
+    address: registeredProfile.address || "Not provided",
+    joinedDate: "Recently",
+    cropTypes: parsedCropTypes.length > 0 ? parsedCropTypes : ["Not set"],
+    farmingExperience: "Not set",
+    language: "Not set",
+    completion: 65,
+  };
+};
+
+const mapBackendFarmerToProfile = (backendFarmer, baseProfile) => {
+  const parsedCropTypes = parseCropTypes(backendFarmer?.cropTypes);
+  return {
+    ...baseProfile,
+    id: backendFarmer?.id || backendFarmer?.userId || baseProfile.id,
+    name: backendFarmer?.fullName || backendFarmer?.name || baseProfile.name,
+    email: backendFarmer?.email || baseProfile.email,
+    phone: backendFarmer?.phone || baseProfile.phone,
+    location: backendFarmer?.location || backendFarmer?.district || baseProfile.location,
+    farmSize: backendFarmer?.farmSize || baseProfile.farmSize,
+    address: backendFarmer?.address || baseProfile.address,
+    cropTypes: parsedCropTypes.length > 0 ? parsedCropTypes : baseProfile.cropTypes,
+  };
+};
+
 function FarmerDashboard() {
   const [activeSection, setActiveSection] = useState("dashboard");
   const [queries, setQueries] = useState([]);
@@ -183,6 +253,9 @@ function FarmerDashboard() {
   const [querySortBy, setQuerySortBy] = useState("newest");
   const [reportPeriod, setReportPeriod] = useState(REPORT_PERIODS[1]);
   const [queryFeedback, setQueryFeedback] = useState("");
+  const [isQueryLoading, setIsQueryLoading] = useState(true);
+  const [queryLoadError, setQueryLoadError] = useState("");
+  const [isPostingQuery, setIsPostingQuery] = useState(false);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
   const [editedProfile, setEditedProfile] = useState({});
   const [directSalesListings, setDirectSalesListings] = useState([]);
@@ -193,86 +266,156 @@ function FarmerDashboard() {
   const [saleHarvestDate, setSaleHarvestDate] = useState("");
   const [saleNotes, setSaleNotes] = useState("");
   const [salesFeedback, setSalesFeedback] = useState("");
+  const [isPublishingSale, setIsPublishingSale] = useState(false);
+  const [isUpdatingSaleId, setIsUpdatingSaleId] = useState(null);
+  const [isDeletingSaleId, setIsDeletingSaleId] = useState(null);
 
-  const loggedInUser = JSON.parse(localStorage.getItem("user")) || {};
-  const profileStore = JSON.parse(localStorage.getItem("farmconnect_profiles") || "{}");
-  const registeredProfile = loggedInUser.email
-    ? (profileStore[(loggedInUser.email || "").toLowerCase()] || {})
-    : {};
-  const matchedProfile = FARMER_PROFILES.find(
-    (farmer) =>
-      (farmer.email || "").toLowerCase() === (loggedInUser.email || "").toLowerCase()
-  );
+  const [loggedInUser, setLoggedInUser] = useState(() => JSON.parse(localStorage.getItem("user") || "null") || {});
+  const [profile, setProfile] = useState(() => buildFallbackFarmerProfile(loggedInUser));
 
-  const parsedCropTypes = typeof registeredProfile.cropTypes === "string"
-    ? registeredProfile.cropTypes
-      .split(",")
-      .map((crop) => crop.trim())
-      .filter(Boolean)
-    : [];
+  const syncLocalProfileStore = (nextProfile) => {
+    const nextUser = {
+      ...loggedInUser,
+      id: loggedInUser?.id || nextProfile.id,
+      name: nextProfile.name,
+      email: nextProfile.email,
+      role: loggedInUser?.role || "FARMER",
+      phone: nextProfile.phone,
+      location: nextProfile.location,
+    };
 
-  const profile = matchedProfile
-    ? {
-        ...matchedProfile,
-        name: loggedInUser.name || matchedProfile.name,
-        email: loggedInUser.email || matchedProfile.email,
-        location: registeredProfile.location || matchedProfile.location,
-        farmSize: registeredProfile.farmSize || matchedProfile.farmSize,
-        cropTypes: parsedCropTypes.length > 0 ? parsedCropTypes : matchedProfile.cropTypes
-      }
-    : {
-        ...FARMER_PROFILES[0],
-        id: "current-user",
-        name: loggedInUser.name || "Farmer User",
-        email: loggedInUser.email || "farmer@example.com",
-        phone: "Not provided",
-        location: registeredProfile.location || "Not provided",
-        farmSize: registeredProfile.farmSize || "Not provided",
-        joinedDate: "Recently",
-        cropTypes: parsedCropTypes.length > 0 ? parsedCropTypes : ["Not set"],
-        farmingExperience: "Not set",
-        language: "Not set",
-        address: "Not provided",
-        completion: 65
-      };
+    persistAuthSession({ user: nextUser, token: getStoredToken() });
+    setLoggedInUser(nextUser);
 
-  useEffect(() => {
-    const savedQueries =
-      JSON.parse(localStorage.getItem("queries_Farmer")) || [];
-
-    if (Array.isArray(savedQueries) && savedQueries.length > 0) {
-      setQueries(savedQueries);
+    const emailKey = normalizeEmail(nextProfile.email);
+    if (!emailKey) {
       return;
     }
 
-    const seededQueries = QUERY_EXAMPLES.map((item, index) => ({
-      id: Date.now() - (index + 1) * 100000,
-      question: item.question,
-      image: null,
-      category: item.category,
-      priority: item.priority,
-      fieldLocation: item.fieldLocation,
-      reply: index === 0
-        ? "Apply recommended fungicide in the evening and remove highly affected leaves."
-        : "",
-      status: index === 0 ? "Replied" : "Pending",
-      createdAt: new Date(Date.now() - (index + 1) * 86400000).toLocaleString()
-    }));
+    try {
+      const profileStore = JSON.parse(localStorage.getItem("farmconnect_profiles") || "{}");
+      profileStore[emailKey] = {
+        ...(profileStore[emailKey] || {}),
+        name: nextProfile.name,
+        role: "FARMER",
+        phone: nextProfile.phone,
+        location: nextProfile.location,
+        farmSize: nextProfile.farmSize,
+        address: nextProfile.address,
+        cropTypes: Array.isArray(nextProfile.cropTypes)
+          ? nextProfile.cropTypes.join(", ")
+          : nextProfile.cropTypes,
+      };
+      localStorage.setItem("farmconnect_profiles", JSON.stringify(profileStore));
+    } catch {
+      // Ignore local cache failures.
+    }
+  };
 
-    setQueries(seededQueries);
-    localStorage.setItem("queries_Farmer", JSON.stringify(seededQueries));
+  const loadFarmerProfile = async () => {
+    const fallbackProfile = buildFallbackFarmerProfile(loggedInUser);
+    setProfile(fallbackProfile);
+
+    try {
+      const response = await apiClient.get("/api/public/farmers", { skipAuth: true });
+      const responseData = response?.data;
+      const farmers = Array.isArray(responseData)
+        ? responseData
+        : Array.isArray(responseData?.items)
+          ? responseData.items
+          : Array.isArray(responseData?.users)
+            ? responseData.users
+            : [];
+
+      const matchedFarmer = farmers.find((farmer) => {
+        const sameId = loggedInUser?.id && (farmer?.id === loggedInUser.id || farmer?.userId === loggedInUser.id);
+        const sameEmail = normalizeEmail(farmer?.email) && normalizeEmail(farmer?.email) === normalizeEmail(loggedInUser?.email);
+        return sameId || sameEmail;
+      });
+
+      if (matchedFarmer) {
+        const nextProfile = mapBackendFarmerToProfile(matchedFarmer, fallbackProfile);
+        setProfile(nextProfile);
+        syncLocalProfileStore(nextProfile);
+      }
+    } catch {
+      // Keep fallback/local profile if backend profile is unavailable.
+    }
+  };
+
+  const loadQueries = async () => {
+    setIsQueryLoading(true);
+    setQueryLoadError("");
+
+    if (!loggedInUser.id) {
+      setQueries([]);
+      setQueryLoadError("Farmer account id is missing. Please login again.");
+      setIsQueryLoading(false);
+      return;
+    }
+
+    try {
+      const loadedQueries = await fetchFarmerQueries(loggedInUser.id, QUERY_EXAMPLES);
+      setQueries(Array.isArray(loadedQueries) ? loadedQueries : []);
+    } catch (error) {
+      setQueryLoadError(
+        error?.response?.data?.message ||
+        error?.message ||
+        "Could not load your queries right now. Please retry."
+      );
+    } finally {
+      setIsQueryLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadQueries();
   }, []);
 
   useEffect(() => {
-    const savedListings = JSON.parse(localStorage.getItem("direct_crop_sales")) || [];
+    loadFarmerProfile();
+  }, []);
 
-    if (Array.isArray(savedListings) && savedListings.length > 0) {
-      setDirectSalesListings(savedListings);
+  useEffect(() => {
+    if (activeSection === "profile") {
+      loadFarmerProfile();
+    }
+  }, [activeSection]);
+
+  useEffect(() => {
+    const onFocus = () => {
+      loadFarmerProfile();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [loggedInUser]);
+
+  const loadDirectSalesListings = async () => {
+    if (!loggedInUser.id) {
+      setDirectSalesListings([]);
+      setSalesFeedback("Farmer account id is missing. Please login again.");
       return;
     }
 
-    setDirectSalesListings(DEFAULT_DIRECT_SALES_LISTINGS);
-    localStorage.setItem("direct_crop_sales", JSON.stringify(DEFAULT_DIRECT_SALES_LISTINGS));
+    try {
+      const loadedListings = await fetchFarmerProducts(
+        loggedInUser.id,
+        DEFAULT_DIRECT_SALES_LISTINGS
+      );
+
+      setDirectSalesListings(Array.isArray(loadedListings) ? loadedListings : DEFAULT_DIRECT_SALES_LISTINGS);
+    } catch (error) {
+      setDirectSalesListings(DEFAULT_DIRECT_SALES_LISTINGS);
+      setSalesFeedback(
+        error?.response?.data?.message ||
+        error?.message ||
+        "Could not load your direct sales listings right now."
+      );
+    }
+  };
+
+  useEffect(() => {
+    loadDirectSalesListings();
   }, []);
 
   const getExpertSuggestion = (category) => {
@@ -320,9 +463,16 @@ function FarmerDashboard() {
     setIsEditingProfile(true);
   };
 
-  const saveEditedProfile = () => {
-    // In real app, this would send to backend
-    // For demo purposes, we'll just show feedback and close modal
+  const saveEditedProfile = async () => {
+    const nextProfile = {
+      ...profile,
+      ...editedProfile,
+      cropTypes: Array.isArray(profile.cropTypes) ? profile.cropTypes : ["Not set"],
+    };
+
+    setProfile(nextProfile);
+    syncLocalProfileStore(nextProfile);
+
     setQueryFeedback("Profile updated successfully!");
     setIsEditingProfile(false);
     setTimeout(() => setQueryFeedback(""), 3000);
@@ -333,7 +483,7 @@ function FarmerDashboard() {
     setEditedProfile({});
   };
 
-  const postQuery = (e) => {
+  const postQuery = async (e) => {
     e.preventDefault();
 
     const cleanedQuestion = queryText.trim();
@@ -343,31 +493,43 @@ function FarmerDashboard() {
       return;
     }
 
-    const newQuery = {
-      id: Date.now(),
-      question: cleanedQuestion,
-      image: queryImage,
-      category: queryCategory,
-      priority: queryPriority,
-      fieldLocation: queryLocation.trim() || profile.location,
-      reply: "",
-      status: "Pending",
-      createdAt: new Date().toLocaleString()
-    };
+    if (!loggedInUser.id) {
+      setQueryFeedback("Farmer account id is missing. Please login again.");
+      return;
+    }
 
-    const updated = [...queries, newQuery];
-    setQueries(updated);
-    localStorage.setItem("queries_Farmer", JSON.stringify(updated));
-    setQueryFeedback("Query sent successfully. Experts will respond soon.");
+    setIsPostingQuery(true);
+    try {
+      const result = await submitFarmerQuery({
+        farmerId: loggedInUser.id,
+        queryText: cleanedQuestion,
+        queryImage,
+        queryCategory,
+        queryPriority,
+        queryLocation,
+        defaultLocation: profile.location,
+      });
 
-    setQueryText("");
-    setQueryImage(null);
-    setQueryCategory(QUERY_CATEGORIES[0]);
-    setQueryPriority(QUERY_PRIORITIES[1]);
-    setQueryLocation("");
+      setQueries((prevQueries) => [result.createdQuery, ...prevQueries]);
+      setQueryFeedback("Query sent successfully. Experts will respond soon.");
+
+      setQueryText("");
+      setQueryImage(null);
+      setQueryCategory(QUERY_CATEGORIES[0]);
+      setQueryPriority(QUERY_PRIORITIES[1]);
+      setQueryLocation("");
+    } catch (error) {
+      setQueryFeedback(
+        error?.response?.data?.message ||
+        error?.message ||
+        "Could not send your query right now. Please try again."
+      );
+    } finally {
+      setIsPostingQuery(false);
+    }
   };
 
-  const postDirectSaleListing = (e) => {
+  const postDirectSaleListing = async (e) => {
     e.preventDefault();
 
     if (!saleCropName.trim() || !saleQuantity.trim() || !salePricePerUnit.trim()) {
@@ -375,36 +537,96 @@ function FarmerDashboard() {
       return;
     }
 
-    const listing = {
-      id: Date.now(),
-      cropName: saleCropName.trim(),
-      quantity: saleQuantity.trim(),
-      pricePerUnit: salePricePerUnit.trim(),
-      location: saleLocation.trim() || profile.location,
-      harvestDate: saleHarvestDate || "Not specified",
-      notes: saleNotes.trim() || "No extra details provided.",
-      seller: profile.name,
-      createdAt: new Date().toLocaleString()
-    };
+    if (!loggedInUser.id) {
+      setSalesFeedback("Farmer account id is missing. Please login again.");
+      return;
+    }
 
-    const updated = [listing, ...directSalesListings];
-    setDirectSalesListings(updated);
-    localStorage.setItem("direct_crop_sales", JSON.stringify(updated));
-    setSalesFeedback("Your direct crop listing is live now. Buyers can contact you directly.");
+    setIsPublishingSale(true);
+    try {
+      const result = await createProduct(
+        loggedInUser.id,
+        {
+          cropName: saleCropName.trim(),
+          quantity: saleQuantity.trim(),
+          pricePerUnit: salePricePerUnit.trim(),
+          location: saleLocation.trim() || profile.location,
+          harvestDate: saleHarvestDate || "Not specified",
+          notes: saleNotes.trim() || "No extra details provided.",
+          seller: profile.name,
+        }
+      );
 
-    setSaleCropName("");
-    setSaleQuantity("");
-    setSalePricePerUnit("");
-    setSaleLocation("");
-    setSaleHarvestDate("");
-    setSaleNotes("");
+      const updatedListings = [result.product, ...directSalesListings];
+
+      setDirectSalesListings(updatedListings);
+      setSalesFeedback("Your direct crop listing is live now. Buyers can contact you directly.");
+
+      setSaleCropName("");
+      setSaleQuantity("");
+      setSalePricePerUnit("");
+      setSaleLocation("");
+      setSaleHarvestDate("");
+      setSaleNotes("");
+    } catch (error) {
+      setSalesFeedback(
+        error?.response?.data?.message ||
+        error?.message ||
+        "Could not publish your crop listing right now."
+      );
+    } finally {
+      setIsPublishingSale(false);
+    }
   };
 
-  const removeDirectSaleListing = (id) => {
-    const updated = directSalesListings.filter((item) => item.id !== id);
-    setDirectSalesListings(updated);
-    localStorage.setItem("direct_crop_sales", JSON.stringify(updated));
-    setSalesFeedback("Listing removed from direct sales.");
+  const removeDirectSaleListing = async (id) => {
+    setIsDeletingSaleId(id);
+    try {
+      await deleteProduct(id);
+      const updated = directSalesListings.filter((item) => item.id !== id);
+      setDirectSalesListings(updated);
+      setSalesFeedback("Listing removed from direct sales.");
+    } catch (error) {
+      setSalesFeedback(
+        error?.response?.data?.message ||
+        error?.message ||
+        "Could not remove listing right now."
+      );
+    } finally {
+      setIsDeletingSaleId(null);
+    }
+  };
+
+  const editDirectSaleListing = async (listing) => {
+    const nextPrice = window.prompt("Update price per unit", listing.pricePerUnit || "");
+    if (nextPrice === null || !String(nextPrice).trim()) {
+      return;
+    }
+
+    const nextQuantity = window.prompt("Update quantity", listing.quantity || "");
+    if (nextQuantity === null || !String(nextQuantity).trim()) {
+      return;
+    }
+
+    setIsUpdatingSaleId(listing.id);
+    try {
+      const updatedListing = await updateProduct(listing.id, {
+        ...listing,
+        pricePerUnit: String(nextPrice).trim(),
+        quantity: String(nextQuantity).trim(),
+      });
+
+      setDirectSalesListings((prev) => prev.map((item) => (item.id === listing.id ? updatedListing : item)));
+      setSalesFeedback("Listing updated successfully.");
+    } catch (error) {
+      setSalesFeedback(
+        error?.response?.data?.message ||
+        error?.message ||
+        "Could not update listing right now."
+      );
+    } finally {
+      setIsUpdatingSaleId(null);
+    }
   };
 
   const totalQueries = queries.length;
@@ -486,7 +708,7 @@ function FarmerDashboard() {
           <>
             <div className="hero-banner">
               <img
-                src="https://images.unsplash.com/photo-1500937386664-56d1dfef3854"
+                src="https://images.unsplash.com/photo-1625246333195-78d9c38ad449?auto=format&fit=crop&w=1200&q=80"
                 alt="Farm"
               />
               <div className="hero-text">
@@ -532,6 +754,15 @@ function FarmerDashboard() {
         {activeSection === "queries" && (
           <>
             <h2>Submit Crop Issue</h2>
+            {isQueryLoading && <div className="notification-card">Loading your query history...</div>}
+            {queryLoadError && !isQueryLoading && (
+              <div className="notification-card">
+                <p>{queryLoadError}</p>
+                <button type="button" className="btn-secondary" onClick={loadQueries}>
+                  Retry
+                </button>
+              </div>
+            )}
 
             <div className="query-example-box">
               <h4>Example Queries</h4>
@@ -608,7 +839,9 @@ function FarmerDashboard() {
                 }}
               />
 
-              <button type="submit">Send Query</button>
+              <button type="submit" disabled={isPostingQuery}>
+                {isPostingQuery ? "Sending..." : "Send Query"}
+              </button>
 
               {queryFeedback && (
                 <p className="query-feedback-text">{queryFeedback}</p>
@@ -773,7 +1006,9 @@ function FarmerDashboard() {
                 </label>
               </div>
 
-              <button type="submit">Publish Direct Sale</button>
+              <button type="submit" disabled={isPublishingSale}>
+                {isPublishingSale ? "Publishing..." : "Publish Direct Sale"}
+              </button>
 
               {salesFeedback && <p className="query-feedback-text">{salesFeedback}</p>}
             </form>
@@ -817,9 +1052,19 @@ function FarmerDashboard() {
                   <button
                     type="button"
                     className="btn-secondary direct-sale-remove-btn"
+                    disabled={isUpdatingSaleId === listing.id}
+                    onClick={() => editDirectSaleListing(listing)}
+                  >
+                    {isUpdatingSaleId === listing.id ? "Updating..." : "Update Listing"}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-secondary direct-sale-remove-btn"
+                    disabled={isDeletingSaleId === listing.id}
                     onClick={() => removeDirectSaleListing(listing.id)}
                   >
-                    Remove Listing
+                    {isDeletingSaleId === listing.id ? "Removing..." : "Remove Listing"}
                   </button>
                 </div>
               ))}

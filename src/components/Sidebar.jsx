@@ -1,33 +1,39 @@
 import { useNavigate } from "react-router-dom";
 import { FaChartLine, FaUser, FaComments, FaBell, FaFileLines, FaGear, FaStore } from "react-icons/fa6";
 
+const ROLE_MENU_MAP = {
+  farmer: [
+    { key: "dashboard", label: "Dashboard", Icon: FaChartLine },
+    { key: "queries", label: "Queries", Icon: FaComments },
+    { key: "direct-sales", label: "Direct Sales", Icon: FaStore },
+    { key: "reports", label: "Reports", Icon: FaFileLines },
+    { key: "notifications", label: "Notifications", Icon: FaBell },
+    { key: "profile", label: "Profile", Icon: FaUser }
+  ],
+  public: [
+    { key: "study-content", label: "Study Content", Icon: FaFileLines },
+    { key: "buy-crops", label: "Buy Crops", Icon: FaStore },
+    { key: "post-queries", label: "Post Queries", Icon: FaComments }
+  ],
+  default: [
+    { key: "dashboard", label: "Dashboard", Icon: FaChartLine },
+    { key: "profile", label: "Profile", Icon: FaUser },
+    { key: "settings", label: "Settings", Icon: FaGear }
+  ]
+};
+
+const normalizeRole = (role) => String(role || "farmer").trim().toLowerCase();
+
 function Sidebar({ role, activeSection, setActiveSection, countByKey = {} }) {
   const navigate = useNavigate();
 
-  const safeRole = role ? role.toLowerCase() : "farmer";
+  const safeRole = normalizeRole(role);
+  const baseItems = ROLE_MENU_MAP[safeRole] || ROLE_MENU_MAP.default;
 
-  const roleMenuMap = {
-    farmer: [
-      { key: "dashboard", label: "Dashboard", icon: <FaChartLine /> },
-      { key: "queries", label: "Queries", icon: <FaComments /> },
-      { key: "direct-sales", label: "Direct Sales", icon: <FaStore /> },
-      { key: "reports", label: "Reports", icon: <FaFileLines /> },
-      { key: "notifications", label: "Notifications", icon: <FaBell /> },
-      { key: "profile", label: "Profile", icon: <FaUser /> }
-    ],
-    public: [
-      { key: "study-content", label: "Study Content", icon: <FaFileLines /> },
-      { key: "buy-crops", label: "Buy Crops", icon: <FaStore /> },
-      { key: "post-queries", label: "Post Queries", icon: <FaComments /> }
-    ],
-    default: [
-      { key: "dashboard", label: "Dashboard", icon: <FaChartLine /> },
-      { key: "profile", label: "Profile", icon: <FaUser /> },
-      { key: "settings", label: "Settings", icon: <FaGear /> }
-    ]
+  const routeByMenuKey = {
+    dashboard: `/${safeRole}`,
+    profile: "/profile",
   };
-
-  const baseItems = roleMenuMap[safeRole] || roleMenuMap.default;
 
   const handleMenuClick = (key) => {
     if (typeof setActiveSection === "function") {
@@ -35,12 +41,16 @@ function Sidebar({ role, activeSection, setActiveSection, countByKey = {} }) {
       return;
     }
 
-    if (key === "dashboard") {
-      navigate(`/${safeRole}`);
+    const targetPath = routeByMenuKey[key];
+    if (targetPath) {
+      navigate(targetPath);
     }
+  };
 
-    if (key === "profile") {
-      navigate("/profile");
+  const onMenuKeyDown = (event, menuKey) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      handleMenuClick(menuKey);
     }
   };
 
@@ -53,9 +63,12 @@ function Sidebar({ role, activeSection, setActiveSection, countByKey = {} }) {
           <li
             key={item.key}
             className={activeSection === item.key ? "active-menu" : ""}
+            role="button"
+            tabIndex={0}
             onClick={() => handleMenuClick(item.key)}
+            onKeyDown={(event) => onMenuKeyDown(event, item.key)}
           >
-            <span className="menu-icon">{item.icon}</span>
+            <span className="menu-icon"><item.Icon /></span>
             <span>{item.label}</span>
             {typeof countByKey[item.key] === "number" && (
               <span className="menu-badge">{countByKey[item.key]}</span>

@@ -11,6 +11,21 @@ import {
   ResponsiveContainer
 } from "recharts";
 import { FaChartLine, FaUsers, FaEnvelopeOpenText, FaChartArea, FaLock, FaGear, FaRightFromBracket } from "react-icons/fa6";
+import {
+  createAnnouncement,
+  deleteAdminAdviceRequest,
+  deleteAdminProduct,
+  deleteUser,
+  exportUsersToCSV,
+  fetchAdminAdviceRequests,
+  fetchAdminMetrics,
+  fetchAdminProducts,
+  fetchAnnouncements,
+  fetchUserById,
+  fetchPlatformUsers,
+  updateUserStatus,
+} from "../services/adminService";
+import { getStoredToken, persistAuthSession } from "../services/apiClient";
 
 const ROUGH_ADMIN_METRICS = {
   totalQueries: 26,
@@ -20,39 +35,191 @@ const ROUGH_ADMIN_METRICS = {
 
 function AdminDashboard() {
   const [activeSection, setActiveSection] = useState("dashboard");
-  const [queries, setQueries] = useState([]);
+  const [adviceRequests, setAdviceRequests] = useState([]);
+  const [isAdviceLoading, setIsAdviceLoading] = useState(true);
+  const [adviceLoadError, setAdviceLoadError] = useState("");
+  const [products, setProducts] = useState([]);
+  const [isProductsLoading, setIsProductsLoading] = useState(true);
+  const [productsLoadError, setProductsLoadError] = useState("");
+  const [isDeletingAdviceId, setIsDeletingAdviceId] = useState(null);
+  const [isDeletingProductId, setIsDeletingProductId] = useState(null);
 
-  const [announcements] = useState([
-    { id: 1, title: "Monsoon Advisory Released", target: "All Farmers", status: "Published" },
-    { id: 2, title: "Expert Onboarding Webinar", target: "Experts", status: "Scheduled" },
-    { id: 3, title: "Maintenance Window Notice", target: "All Users", status: "Draft" }
-  ]);
+  const [users, setUsers] = useState([]);
+  const [isUsersLoading, setIsUsersLoading] = useState(true);
+  const [usersLoadError, setUsersLoadError] = useState("");
+  const [isUpdatingUser, setIsUpdatingUser] = useState(null);
 
-  const [users] = useState([
-    { id: 1, name: "Farmer User", role: "Farmer", status: "Active" },
-    { id: 2, name: "Expert User", role: "Expert", status: "Active" }
-  ]);
+  const [announcements, setAnnouncements] = useState([]);
+  const [isAnnouncementsLoading, setIsAnnouncementsLoading] = useState(true);
+  const [announcementsLoadError, setAnnouncementsLoadError] = useState("");
+  const [isPostingAnnouncement, setIsPostingAnnouncement] = useState(false);
+  const [newAnnouncementTitle, setNewAnnouncementTitle] = useState("");
+  const [newAnnouncementTarget, setNewAnnouncementTarget] = useState("All Users");
+  const [newAnnouncementStatus, setNewAnnouncementStatus] = useState("Draft");
 
-  const admin = JSON.parse(localStorage.getItem("user"));
+  const [metrics, setMetrics] = useState({
+    totalUsers: 0,
+    activeUsers: 0,
+    inactiveUsers: 0,
+    totalQueries: 0,
+    pendingQueries: 0,
+    resolvedQueries: 0
+  });
+  const [isMetricsLoading, setIsMetricsLoading] = useState(true);
+
+  const [adminProfile, setAdminProfile] = useState(() => JSON.parse(localStorage.getItem("user") || "null") || null);
+
+  const syncAdminProfile = (nextProfile) => {
+    if (!nextProfile) {
+      return;
+    }
+
+    setAdminProfile(nextProfile);
+    persistAuthSession({ user: nextProfile, token: getStoredToken() });
+  };
+
+  const loadAdminProfile = async () => {
+    const currentUser = JSON.parse(localStorage.getItem("user") || "null") || null;
+    if (!currentUser) {
+      setAdminProfile(null);
+      return;
+    }
+
+    syncAdminProfile(currentUser);
+
+    if (!currentUser.id) {
+      return;
+    }
+
+    try {
+      const dbUser = await fetchUserById(currentUser.id);
+      if (!dbUser) {
+        return;
+      }
+      const normalized = {
+        ...currentUser,
+        ...dbUser,
+        id: dbUser.id || currentUser.id,
+        name: dbUser.name || dbUser.fullName || currentUser.name,
+        email: dbUser.email || currentUser.email,
+        role: dbUser.role || currentUser.role || "ADMIN",
+        phone: dbUser.phone || currentUser.phone,
+        location: dbUser.location || currentUser.location,
+      };
+      syncAdminProfile(normalized);
+    } catch {
+      // Keep current local admin profile if backend fetch fails.
+    }
+  };
+
+  const loadAdviceRequests = async () => {
+    setIsAdviceLoading(true);
+    setAdviceLoadError("");
+    try {
+      const loadedAdvice = await fetchAdminAdviceRequests();
+      setAdviceRequests(Array.isArray(loadedAdvice) ? loadedAdvice : []);
+    } catch (error) {
+      setAdviceLoadError(error?.response?.data?.message || error?.message || "Could not load advice requests");
+    } finally {
+      setIsAdviceLoading(false);
+    }
+  };
+
+  const loadProducts = async () => {
+    setIsProductsLoading(true);
+    setProductsLoadError("");
+    try {
+      const loadedProducts = await fetchAdminProducts();
+      setProducts(Array.isArray(loadedProducts) ? loadedProducts : []);
+    } catch (error) {
+      setProductsLoadError(error?.response?.data?.message || error?.message || "Could not load products");
+    } finally {
+      setIsProductsLoading(false);
+    }
+  };
+
+  const loadUsers = async () => {
+    setIsUsersLoading(true);
+    setUsersLoadError("");
+    try {
+      const loadedUsers = await fetchPlatformUsers();
+      setUsers(Array.isArray(loadedUsers) ? loadedUsers : []);
+    } catch (error) {
+      setUsersLoadError(error?.response?.data?.message || error?.message || "Could not load users");
+    } finally {
+      setIsUsersLoading(false);
+    }
+  };
+
+  const loadAnnouncements = async () => {
+    setIsAnnouncementsLoading(true);
+    setAnnouncementsLoadError("");
+    try {
+      const defaultAnnouncements = [
+        { id: 1, title: "Monsoon Advisory Released", target: "All Farmers", status: "Published" },
+        { id: 2, title: "Expert Onboarding Webinar", target: "Experts", status: "Scheduled" },
+        { id: 3, title: "Maintenance Window Notice", target: "All Users", status: "Draft" }
+      ];
+      const loadedAnnouncements = await fetchAnnouncements(defaultAnnouncements);
+      setAnnouncements(Array.isArray(loadedAnnouncements) ? loadedAnnouncements : defaultAnnouncements);
+    } catch (error) {
+      setAnnouncementsLoadError(error?.response?.data?.message || error?.message || "Could not load announcements");
+    } finally {
+      setIsAnnouncementsLoading(false);
+    }
+  };
+
+  const loadMetrics = async () => {
+    setIsMetricsLoading(true);
+    try {
+      const ROUGH_ADMIN_METRICS = {
+        totalQueries: 26,
+        pendingQueries: 7,
+        resolvedQueries: 19
+      };
+      const loadedMetrics = await fetchAdminMetrics(ROUGH_ADMIN_METRICS);
+      setMetrics(loadedMetrics);
+    } catch (error) {
+      console.warn("Failed to load metrics:", error);
+    } finally {
+      setIsMetricsLoading(false);
+    }
+  };
 
   useEffect(() => {
-    const savedQueries = JSON.parse(localStorage.getItem("queries_Farmer")) || [];
-    setQueries(Array.isArray(savedQueries) ? savedQueries : []);
+    loadAdminProfile();
+    loadAdviceRequests();
+    loadUsers();
+    loadProducts();
+    loadAnnouncements();
+    loadMetrics();
+  }, []);
+
+  useEffect(() => {
+    const onFocus = () => {
+      loadAdminProfile();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, []);
 
   const totalUsers = users.length;
-  const activeUsers = users.filter((user) => user.status === "Active").length;
+  const activeUsers = users.filter((user) => String(user.status || "ACTIVE").toUpperCase() === "ACTIVE").length;
   const inactiveUsers = totalUsers - activeUsers;
-  const totalQueries = queries.length;
-  const pendingQueries = queries.filter(
-    (q) => q.status === "Pending"
+  const totalQueries = adviceRequests.length;
+  const pendingQueries = adviceRequests.filter(
+    (q) => String(q.status || "PENDING").toUpperCase() === "PENDING"
   ).length;
   const hasQueryData = totalQueries > 0;
-  const displayTotalQueries = hasQueryData ? totalQueries : ROUGH_ADMIN_METRICS.totalQueries;
-  const displayPendingQueries = hasQueryData ? pendingQueries : ROUGH_ADMIN_METRICS.pendingQueries;
+  
+  // Use loaded metrics if available, otherwise calculate from data
+  const displayTotalUsers = metrics.totalUsers > 0 ? metrics.totalUsers : totalUsers;
+  const displayActiveUsers = metrics.activeUsers > 0 ? metrics.activeUsers : activeUsers;
+  const displayTotalQueries = hasQueryData ? totalQueries : metrics.totalQueries;
+  const displayPendingQueries = hasQueryData ? pendingQueries : metrics.pendingQueries;
   const displayResolvedQueries = hasQueryData
     ? Math.max(totalQueries - pendingQueries, 0)
-    : ROUGH_ADMIN_METRICS.resolvedQueries;
+    : metrics.resolvedQueries;
 
   const userGrowthData = [
     { month: "Jan", users: 10 },
@@ -79,6 +246,7 @@ function AdminDashboard() {
 
   const logout = () => {
     localStorage.removeItem("user");
+    localStorage.removeItem("token");
     window.location.href = "/";
   };
 
@@ -92,7 +260,7 @@ function AdminDashboard() {
             src="https://cdn-icons-png.flaticon.com/512/3135/3135715.png"
             alt="Admin"
           />
-          <h4>{admin?.name || "Admin"}</h4>
+          <h4>{adminProfile?.name || "Admin"}</h4>
           <p>System Administrator</p>
         </div>
 
@@ -132,7 +300,7 @@ function AdminDashboard() {
 
               <div className="stat-card">
                 <h4>Total Users</h4>
-                <p>{totalUsers}</p>
+                <p>{displayTotalUsers}</p>
                 <span className="growth positive">+12%</span>
               </div>
 
@@ -178,19 +346,34 @@ function AdminDashboard() {
                 <p className="section-description">Manage user access, roles, and account status.</p>
               </div>
               <div className="admin-user-actions">
-                <button className="btn-secondary">Export CSV</button>
-                <button className="btn-primary">Add User</button>
+                <button
+                  className="btn-secondary"
+                  onClick={async () => {
+                    const csv = await exportUsersToCSV(users);
+                    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+                    const url = URL.createObjectURL(blob);
+                    const link = document.createElement("a");
+                    link.href = url;
+                    link.download = "farmconnect-users.csv";
+                    document.body.appendChild(link);
+                    link.click();
+                    document.body.removeChild(link);
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  Export CSV
+                </button>
               </div>
             </div>
 
             <div className="admin-user-summary">
               <div className="report-card">
                 <h4>Total Users</h4>
-                <h3>{totalUsers}</h3>
+                <h3>{displayTotalUsers}</h3>
               </div>
               <div className="report-card">
                 <h4>Active</h4>
-                <h3>{activeUsers}</h3>
+                <h3>{displayActiveUsers}</h3>
               </div>
               <div className="report-card">
                 <h4>Inactive</h4>
@@ -198,6 +381,20 @@ function AdminDashboard() {
               </div>
             </div>
 
+            {isUsersLoading && (
+              <div className="notification-card">
+                <p>Loading users...</p>
+              </div>
+            )}
+
+            {usersLoadError && !isUsersLoading && (
+              <div className="notification-card" style={{borderLeft: "4px solid #ff6b6b"}}>
+                <p>{usersLoadError}</p>
+                <button onClick={loadUsers} className="btn-secondary">Retry</button>
+              </div>
+            )}
+
+            {!isUsersLoading && (
             <div className="admin-user-table-wrap">
               <table className="modern-table admin-user-table">
               <thead>
@@ -221,44 +418,97 @@ function AdminDashboard() {
                       </div>
                     </td>
                     <td>
-                      <span className={`role-pill ${user.role.toLowerCase()}`}>{user.role}</span>
+                      <span className={`role-pill ${String(user.role).toLowerCase()}`}>{user.role}</span>
                     </td>
                     <td>
-                      <span className={`status-pill ${user.status.toLowerCase()}`}>{user.status}</span>
+                      <span className={`status-pill ${String(user.status).toLowerCase()}`}>{user.status}</span>
                     </td>
                     <td>
-                      <button className="btn-view">View</button>
-                      <button className="btn-disable">Disable</button>
+                      <button 
+                        className="btn-disable" 
+                        disabled={isUpdatingUser === user.id}
+                        onClick={async () => {
+                          setIsUpdatingUser(user.id);
+                          try {
+                            const newStatus = String(user.status).toUpperCase() === "ACTIVE" ? "INACTIVE" : "ACTIVE";
+                            const result = await updateUserStatus(user.id, newStatus);
+                            if (result.success) {
+                              setUsers(result.updatedUsers);
+                            }
+                          } catch (error) {
+                            alert("Failed to update user status");
+                          } finally {
+                            setIsUpdatingUser(null);
+                          }
+                        }}
+                      >
+                        {isUpdatingUser === user.id
+                          ? "Updating..."
+                          : String(user.status).toUpperCase() === "ACTIVE"
+                            ? "Disable"
+                            : "Enable"}
+                      </button>
+                      <button
+                        className="btn-disable"
+                        disabled={isUpdatingUser === user.id}
+                        onClick={async () => {
+                          setIsUpdatingUser(user.id);
+                          try {
+                            await deleteUser(user.id);
+                            setUsers((prev) => prev.filter((item) => item.id !== user.id));
+                          } catch (error) {
+                            alert("Failed to delete user");
+                          } finally {
+                            setIsUpdatingUser(null);
+                          }
+                        }}
+                      >
+                        Delete
+                      </button>
                     </td>
                   </tr>
                 ))}
               </tbody>
             </table>
             </div>
+            )}
           </>
         )}
 
         {/* ALL QUERIES */}
         {activeSection === "queries" && (
           <>
-            <h2>All Farmer Queries</h2>
+            <h2>Advice Requests Management</h2>
 
-            {queries.length === 0 && (
-              <div className="query-card">
-                <p>No queries submitted yet.</p>
+            {isAdviceLoading && (
+              <div className="notification-card">
+                <p>Loading advice requests...</p>
               </div>
             )}
 
-            {queries.map((q) => (
+            {adviceLoadError && !isAdviceLoading && (
+              <div className="notification-card" style={{borderLeft: "4px solid #ff6b6b"}}>
+                <p>{adviceLoadError}</p>
+                <button onClick={loadAdviceRequests} className="btn-secondary">Retry</button>
+              </div>
+            )}
+
+            {!isAdviceLoading && adviceRequests.length === 0 && (
+              <div className="query-card">
+                <p>No advice requests found.</p>
+              </div>
+            )}
+
+            {adviceRequests.map((q) => (
               <div key={q.id} className="query-card">
                 <div className="query-header">
-                  <span className={`status ${q.status.toLowerCase()}`}>
+                  <span className={`status ${String(q.status || "PENDING").toLowerCase()}`}>
                     {q.status}
                   </span>
                   <small>{q.createdAt}</small>
                 </div>
 
-                <p><strong>Farmer Query:</strong> {q.question}</p>
+                <p><strong>Farmer Query:</strong> {q.question || "No question text"}</p>
 
                 {q.image && (
                   <img
@@ -274,11 +524,96 @@ function AdminDashboard() {
                   </div>
                 )}
 
-                {!q.reply && q.status === "Pending" && (
+                {!q.reply && String(q.status || "PENDING").toUpperCase() === "PENDING" && (
                   <p className="muted-text">Awaiting expert response...</p>
                 )}
+
+                <button
+                  type="button"
+                  className="btn-disable"
+                  disabled={isDeletingAdviceId === q.id}
+                  onClick={async () => {
+                    setIsDeletingAdviceId(q.id);
+                    try {
+                      await deleteAdminAdviceRequest(q.id);
+                      setAdviceRequests((prev) => prev.filter((item) => item.id !== q.id));
+                    } catch (error) {
+                      alert(error?.message || "Failed to delete advice request");
+                    } finally {
+                      setIsDeletingAdviceId(null);
+                    }
+                  }}
+                >
+                  {isDeletingAdviceId === q.id ? "Deleting..." : "Delete Request"}
+                </button>
               </div>
             ))}
+
+            <h2>Products Management</h2>
+
+            {isProductsLoading && (
+              <div className="notification-card">
+                <p>Loading products...</p>
+              </div>
+            )}
+
+            {productsLoadError && !isProductsLoading && (
+              <div className="notification-card" style={{borderLeft: "4px solid #ff6b6b"}}>
+                <p>{productsLoadError}</p>
+                <button onClick={loadProducts} className="btn-secondary">Retry</button>
+              </div>
+            )}
+
+            {!isProductsLoading && products.length === 0 && (
+              <div className="query-card">
+                <p>No products found.</p>
+              </div>
+            )}
+
+            {!isProductsLoading && products.length > 0 && (
+              <div className="admin-user-table-wrap">
+                <table className="modern-table admin-user-table">
+                  <thead>
+                    <tr>
+                      <th>Crop</th>
+                      <th>Seller</th>
+                      <th>Quantity</th>
+                      <th>Price</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {products.map((product) => (
+                      <tr key={product.id}>
+                        <td>{product.cropName}</td>
+                        <td>{product.seller}</td>
+                        <td>{product.quantity}</td>
+                        <td>{product.pricePerUnit}</td>
+                        <td>
+                          <button
+                            className="btn-disable"
+                            disabled={isDeletingProductId === product.id}
+                            onClick={async () => {
+                              setIsDeletingProductId(product.id);
+                              try {
+                                await deleteAdminProduct(product.id);
+                                setProducts((prev) => prev.filter((item) => item.id !== product.id));
+                              } catch (error) {
+                                alert(error?.message || "Failed to delete product");
+                              } finally {
+                                setIsDeletingProductId(null);
+                              }
+                            }}
+                          >
+                            {isDeletingProductId === product.id ? "Deleting..." : "Delete Product"}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </>
         )}
 
@@ -335,6 +670,99 @@ function AdminDashboard() {
         {activeSection === "announcements" && (
           <>
             <h2>Announcement Center</h2>
+
+            {/* Create Announcement Form */}
+            <div className="suggestion-add-card">
+              <h3>📢 Post New Announcement</h3>
+              <form onSubmit={async (e) => {
+                e.preventDefault();
+                if (!newAnnouncementTitle.trim()) {
+                  alert("Please enter announcement title");
+                  return;
+                }
+                setIsPostingAnnouncement(true);
+                try {
+                  const result = await createAnnouncement({
+                    title: newAnnouncementTitle,
+                    target: newAnnouncementTarget,
+                    status: newAnnouncementStatus
+                  });
+                  if (result.success) {
+                    setAnnouncements(result.allAnnouncements);
+                    setNewAnnouncementTitle("");
+                    setNewAnnouncementTarget("All Users");
+                    setNewAnnouncementStatus("Draft");
+                  } else {
+                    alert("Failed to create announcement");
+                  }
+                } catch (error) {
+                  alert(error?.message || "Error creating announcement");
+                } finally {
+                  setIsPostingAnnouncement(false);
+                }
+              }} className="suggestion-form">
+                <div className="form-row">
+                  <label>
+                    Title
+                    <input
+                      type="text"
+                      placeholder="E.g., System Maintenance Window"
+                      value={newAnnouncementTitle}
+                      onChange={(e) => setNewAnnouncementTitle(e.target.value)}
+                      required
+                      disabled={isPostingAnnouncement}
+                    />
+                  </label>
+                  
+                  <label>
+                    Target Audience
+                    <select
+                      value={newAnnouncementTarget}
+                      onChange={(e) => setNewAnnouncementTarget(e.target.value)}
+                      disabled={isPostingAnnouncement}
+                    >
+                      <option>All Users</option>
+                      <option>All Farmers</option>
+                      <option>Experts</option>
+                      <option>Admins</option>
+                    </select>
+                  </label>
+
+                  <label>
+                    Status
+                    <select
+                      value={newAnnouncementStatus}
+                      onChange={(e) => setNewAnnouncementStatus(e.target.value)}
+                      disabled={isPostingAnnouncement}
+                    >
+                      <option>Draft</option>
+                      <option>Scheduled</option>
+                      <option>Published</option>
+                    </select>
+                  </label>
+                </div>
+
+                <button type="submit" className="btn-primary" disabled={isPostingAnnouncement}>
+                  {isPostingAnnouncement ? "📤 Posting..." : "📤 Post Announcement"}
+                </button>
+              </form>
+            </div>
+
+            {isAnnouncementsLoading && (
+              <div className="notification-card">
+                <p>Loading announcements...</p>
+              </div>
+            )}
+
+            {announcementsLoadError && !isAnnouncementsLoading && (
+              <div className="notification-card" style={{borderLeft: "4px solid #ff6b6b"}}>
+                <p>{announcementsLoadError}</p>
+                <button onClick={loadAnnouncements} className="btn-secondary">Retry</button>
+              </div>
+            )}
+
+            {!isAnnouncementsLoading && (
+            <>
             <div className="report-grid">
               <div className="report-card">
                 <h4>Total Notices</h4>
@@ -377,6 +805,8 @@ function AdminDashboard() {
                 ))}
               </tbody>
             </table>
+            </>
+            )}
           </>
         )}
 
