@@ -1,67 +1,83 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { FaEnvelopeCircleCheck, FaTriangleExclamation } from "react-icons/fa6";
-import { resendVerificationEmail, verifyEmailToken } from "../services/authService";
+import { FaEnvelopeCircleCheck, FaTriangleExclamation, FaKey } from "react-icons/fa6";
+import { resendOtp, verifyOtp } from "../services/authService";
 
 function VerifyEmail() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
-  const token = searchParams.get("token") || "";
   const presetEmail = useMemo(() => (searchParams.get("email") || "").trim().toLowerCase(), [searchParams]);
 
-  const [status, setStatus] = useState("loading");
-  const [message, setMessage] = useState("Verifying your email...");
+  const [status, setStatus] = useState("idle");
+  const [message, setMessage] = useState("Enter the OTP sent to your email address.");
   const [email, setEmail] = useState(presetEmail);
+  const [otp, setOtp] = useState("");
   const [resendMessage, setResendMessage] = useState("");
   const [resendError, setResendError] = useState("");
+  const [verifyError, setVerifyError] = useState("");
+  const [isVerifying, setIsVerifying] = useState(false);
   const [isResending, setIsResending] = useState(false);
 
-  useEffect(() => {
-    const executeVerification = async () => {
-      if (!token) {
-        setStatus("error");
-        setMessage("Verification token is missing or invalid.");
-        return;
-      }
+  const handleVerifyOtp = async () => {
+    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedOtp = String(otp || "").trim();
 
-      try {
-        const response = await verifyEmailToken(token);
-        setStatus("success");
-        setMessage(response?.data?.message || "Your email has been verified. You can now login.");
-      } catch (error) {
-        setStatus("error");
-        setMessage(
-          error?.response?.data?.message ||
-            error?.message ||
-            "Email verification failed. Your link may be expired or already used."
-        );
-      }
-    };
+    if (!normalizedEmail) {
+      setVerifyError("Please enter your registered email.");
+      return;
+    }
 
-    executeVerification();
-  }, [token]);
+    if (!normalizedOtp) {
+      setVerifyError("Please enter the OTP code sent to your email.");
+      return;
+    }
+
+    setVerifyError("");
+    setResendError("");
+    setResendMessage("");
+    setIsVerifying(true);
+
+    try {
+      const response = await verifyOtp(normalizedEmail, normalizedOtp);
+      setStatus("success");
+      setMessage(response?.data?.message || "Email verified successfully. You can now login.");
+      setTimeout(() => {
+        navigate("/?verified=1", { replace: true });
+      }, 1300);
+    } catch (error) {
+      setStatus("error");
+      setVerifyError(
+        error?.response?.data?.message ||
+          error?.message ||
+          "OTP verification failed. Please check your code and try again."
+      );
+    } finally {
+      setIsVerifying(false);
+    }
+  };
 
   const handleResend = async () => {
     const normalizedEmail = email.trim().toLowerCase();
     if (!normalizedEmail) {
-      setResendError("Please enter your registered email to resend verification.");
+      setResendError("Please enter your registered email to resend OTP.");
       return;
     }
 
+    setVerifyError("");
     setResendError("");
     setResendMessage("");
     setIsResending(true);
 
     try {
-      const response = await resendVerificationEmail(normalizedEmail);
+      const response = await resendOtp(normalizedEmail);
       setResendMessage(
-        response?.data?.message || "Verification email sent. Please check your inbox."
+        response?.data?.message || "OTP sent. Please check your email inbox."
       );
     } catch (error) {
       setResendError(
         error?.response?.data?.message ||
           error?.message ||
-          "Could not resend verification email right now."
+          "Could not resend OTP right now."
       );
     } finally {
       setIsResending(false);
@@ -96,10 +112,27 @@ function VerifyEmail() {
               />
             </div>
 
-            <button type="button" disabled={isResending} onClick={handleResend}>
-              {isResending ? "Sending..." : "Resend Verification Email"}
+            <div className="input-group">
+              <FaKey />
+              <input
+                type="text"
+                value={otp}
+                onChange={(e) => setOtp(e.target.value)}
+                placeholder="Enter OTP"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+              />
+            </div>
+
+            <button type="button" disabled={isVerifying} onClick={handleVerifyOtp}>
+              {isVerifying ? "Verifying..." : "Verify OTP"}
             </button>
 
+            <button type="button" disabled={isResending} onClick={handleResend}>
+              {isResending ? "Sending..." : "Resend OTP"}
+            </button>
+
+            {verifyError && <p className="auth-error">{verifyError}</p>}
             {resendMessage && <p className="auth-success">{resendMessage}</p>}
             {resendError && <p className="auth-error">{resendError}</p>}
 

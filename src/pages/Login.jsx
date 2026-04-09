@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { FaUser, FaLock, FaUserTag, FaSeedling } from "react-icons/fa6";
-import { loginUser, resendVerificationEmail } from "../services/authService";
+import { loginUser, resendOtp } from "../services/authService";
 import { persistAuthSession } from "../services/apiClient";
 
 const ROLE_HOME_MAP = {
@@ -13,6 +13,7 @@ const ROLE_HOME_MAP = {
 
 const normalizeEmail = (value) => value.trim().toLowerCase();
 const normalizeRole = (value) => (value || "").toUpperCase();
+const likelyVerificationError = (message) => /verify|verification|otp/i.test(String(message || ""));
 
 const buildLoggedInUser = (responseData, fallbackEmail, fallbackRole) => ({
   id: responseData?.id || responseData?.user?.id || null,
@@ -95,7 +96,7 @@ function Login() {
 
       if (data.requiresEmailVerification || user.isEmailVerified === false) {
         setPendingVerificationEmail(user.email || normalizedEmail);
-        setError("Please verify your email before logging in. Check your inbox for the verification link.");
+        setError("Please verify your email with OTP before logging in.");
         return;
       }
 
@@ -120,6 +121,11 @@ function Login() {
         loginError?.response?.data?.message ||
         loginError?.message ||
         "Invalid credentials. Please try again.";
+
+      if (likelyVerificationError(message)) {
+        setPendingVerificationEmail(normalizedEmail);
+      }
+
       setError(message);
     } finally {
       setIsSubmitting(false);
@@ -135,16 +141,16 @@ function Login() {
     setError("");
 
     try {
-      const response = await resendVerificationEmail(pendingVerificationEmail);
+      const response = await resendOtp(pendingVerificationEmail);
       const message =
         response?.data?.message ||
-        "Verification email sent. Please check your inbox.";
+        "OTP sent to your email. Please check your inbox.";
       setVerificationInfo(message);
     } catch (resendError) {
       const message =
         resendError?.response?.data?.message ||
         resendError?.message ||
-        "Could not resend verification email right now.";
+        "Could not resend OTP right now.";
       setError(message);
     }
   };
@@ -200,9 +206,18 @@ function Login() {
           </button>
 
           {pendingVerificationEmail && (
-            <button type="button" className="btn-secondary" onClick={handleResendVerification}>
-              Resend Verification Email
-            </button>
+            <>
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => navigate(`/verify-email?email=${encodeURIComponent(pendingVerificationEmail)}`)}
+              >
+                Verify With OTP
+              </button>
+              <button type="button" className="btn-secondary" onClick={handleResendVerification}>
+                Resend OTP
+              </button>
+            </>
           )}
 
           <p className="auth-switch-text">

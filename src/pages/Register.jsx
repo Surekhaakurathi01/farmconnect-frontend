@@ -148,8 +148,8 @@ function Register() {
       };
       localStorage.setItem("farmconnect_profiles", JSON.stringify(profileStore));
 
-      setSuccess("Registration successful. Please verify your email before login.");
-      setTimeout(() => navigate("/"), 1400);
+      setSuccess("Registration successful. OTP has been sent to your email for verification.");
+      setTimeout(() => navigate(`/verify-email?email=${encodeURIComponent(normalizedEmail)}`), 1000);
     } catch (registerError) {
       const message =
         registerError?.response?.data?.message ||

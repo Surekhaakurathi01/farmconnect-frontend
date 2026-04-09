@@ -54,7 +54,7 @@ const buildApiPayload = (user) => {
 
 export const registerUser = async (user) => {
   const apiPayload = buildApiPayload(user);
-  const response = await apiClient.post("/api/auth/register", apiPayload, { skipAuth: true });
+  const response = await apiClient.post("/api/auth/register", apiPayload, { skipAuth: true, timeout: 30000 });
   return toAuthResponse(extractResponseData(response), apiPayload);
 };
 
@@ -67,11 +67,25 @@ export const loginUser = async (credentials) => {
   return toAuthResponse(extractResponseData(response));
 };
 
-export const resendVerificationEmail = async (email) => {
-  return apiClient.post("/api/auth/resend-verification", {
-    email: normalizeEmail(email || ""),
-  }, { skipAuth: true });
+export const resendOtp = async (email) => {
+  const normalizedEmail = normalizeEmail(email || "");
+  return apiClient.post("/api/auth/resend-otp", null, {
+    params: { email: normalizedEmail },
+    skipAuth: true,
+  });
 };
+
+export const verifyOtp = async (email, otp) => {
+  const normalizedEmail = normalizeEmail(email || "");
+  const normalizedOtp = String(otp || "").trim();
+  return apiClient.post("/api/auth/verify-otp", null, {
+    params: { email: normalizedEmail, otp: normalizedOtp },
+    skipAuth: true,
+  });
+};
+
+export const resendVerificationEmail = resendOtp;
+export const verifyEmailOtp = ({ email, otp }) => verifyOtp(email, otp);
 
 export const verifyEmailToken = async (token) => {
   return apiClient.post("/api/auth/verify-email", { token }, { skipAuth: true });
