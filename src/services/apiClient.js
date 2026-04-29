@@ -2,9 +2,7 @@ import axios from "axios";
 
 export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8080").replace(/\/$/, "");
 export const AUTH_STORAGE_KEYS = {
-  user: "user",
-  token: "token",
-};
+  user: "user",  token: "token",};
 
 const AUTH_ERROR_EVENT = "farmconnect:auth-error";
 
@@ -16,16 +14,24 @@ export const getStoredAuthUser = () => {
   }
 };
 
-export const getStoredToken = () => localStorage.getItem(AUTH_STORAGE_KEYS.token);
-
 export const persistAuthSession = ({ user, token }) => {
   localStorage.setItem(AUTH_STORAGE_KEYS.user, JSON.stringify(user || null));
-  localStorage.setItem(AUTH_STORAGE_KEYS.token, token || "");
+  if (token) {
+    localStorage.setItem(AUTH_STORAGE_KEYS.token, token);
+  }
 };
 
 export const clearAuthSession = () => {
   localStorage.removeItem(AUTH_STORAGE_KEYS.user);
   localStorage.removeItem(AUTH_STORAGE_KEYS.token);
+};
+
+export const getStoredAuthToken = () => {
+  try {
+    return localStorage.getItem(AUTH_STORAGE_KEYS.token) || null;
+  } catch {
+    return null;
+  }
 };
 
 export const apiClient = axios.create({
@@ -36,18 +42,19 @@ export const apiClient = axios.create({
   },
 });
 
-apiClient.interceptors.request.use((config) => {
-  const shouldSkipAuth = config?.skipAuth === true;
-  const token = getStoredToken();
+// Request interceptor: Inject JWT token if available
+apiClient.interceptors.request.use(
+  (config) => {
+    const token = getStoredAuthToken();
+    if (token) {
+      config.headers.Authorization = `Bearer ${token}`;
+    }
+    return config;
+  },
+  (error) => Promise.reject(error)
+);
 
-  if (!shouldSkipAuth && token) {
-    config.headers = config.headers || {};
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-
-  return config;
-});
-
+// Response interceptor: Handle auth errors
 apiClient.interceptors.response.use(
   (response) => response,
   (error) => {

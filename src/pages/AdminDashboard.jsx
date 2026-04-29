@@ -25,7 +25,7 @@ import {
   fetchPlatformUsers,
   updateUserStatus,
 } from "../services/adminService";
-import { getStoredToken, persistAuthSession } from "../services/apiClient";
+import { persistAuthSession } from "../services/apiClient";
 
 const ROUGH_ADMIN_METRICS = {
   totalQueries: 26,
@@ -75,7 +75,7 @@ function AdminDashboard() {
     }
 
     setAdminProfile(nextProfile);
-    persistAuthSession({ user: nextProfile, token: getStoredToken() });
+    persistAuthSession({ user: nextProfile });
   };
 
   const loadAdminProfile = async () => {
@@ -246,7 +246,6 @@ function AdminDashboard() {
 
   const logout = () => {
     localStorage.removeItem("user");
-    localStorage.removeItem("token");
     window.location.href = "/";
   };
 

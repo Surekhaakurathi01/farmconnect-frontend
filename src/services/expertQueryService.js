@@ -48,7 +48,8 @@ export const fetchPendingExpertQueries = async () => {
 };
 
 export const fetchExpertOwnAdvice = async (expertId) => {
-  const response = await apiClient.get(`/api/expert/advice/expert/${expertId}`);
+  // Backend infers expertId from authenticated user
+  const response = await apiClient.get("/api/expert/advice/expert");
   return sanitizeQueries(extractList(unwrapApiPayload(extractResponseData(response))));
 };
 
@@ -165,6 +166,32 @@ export const updateSuggestionLikes = async (suggestionId, increment = 1) => {
   writeLocalSuggestions(updated);
 
   return { success: true, updatedSuggestions: updated };
+};
+
+// ============ EXPERT PROFILE ============
+
+/**
+ * Get expert profile
+ */
+export const getExpertProfile = async () => {
+  try {
+    const response = await apiClient.get("/api/expert/profile");
+    return extractResponseData(response);
+  } catch (error) {
+    return { success: false, message: error?.response?.data?.message || "Failed to fetch expert profile" };
+  }
+};
+
+/**
+ * Create or update expert profile
+ */
+export const updateExpertProfile = async (profileData) => {
+  try {
+    const response = await apiClient.post("/api/expert/profile", profileData);
+    return extractResponseData(response);
+  } catch (error) {
+    return { success: false, message: error?.response?.data?.message || "Failed to update expert profile" };
+  }
 };
 
 // ============ HELPERS ============

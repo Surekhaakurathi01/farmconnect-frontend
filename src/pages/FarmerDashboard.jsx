@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import Sidebar from "../components/Sidebar";
 import { fetchFarmerQueries, submitFarmerQuery } from "../services/farmerQueryService";
 import { createProduct, deleteProduct, fetchFarmerProducts, updateProduct } from "../services/productService";
-import { apiClient, persistAuthSession, getStoredToken } from "../services/apiClient";
+import { apiClient, persistAuthSession } from "../services/apiClient";
 
 const QUERY_CATEGORIES = [
   "Pest Control",
@@ -284,7 +284,7 @@ function FarmerDashboard() {
       location: nextProfile.location,
     };
 
-    persistAuthSession({ user: nextUser, token: getStoredToken() });
+    persistAuthSession({ user: nextUser });
     setLoggedInUser(nextUser);
 
     const emailKey = normalizeEmail(nextProfile.email);

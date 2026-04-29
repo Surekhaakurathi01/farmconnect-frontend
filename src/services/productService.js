@@ -57,7 +57,8 @@ export const getProductById = async (productId) => {
 };
 
 export const fetchFarmerProducts = async (farmerId, defaultProducts = []) => {
-  const response = await apiClient.get(`/api/farmer/products/${farmerId}`);
+  // Backend infers farmerId from authenticated user
+  const response = await apiClient.get("/api/farmer/products");
   const products = sanitizeProducts(extractProductList(extractResponseData(response)));
   if (products.length > 0) {
     return products;
@@ -71,7 +72,8 @@ export const createProduct = async (farmerId, productData) => {
     farmerId,
   });
 
-  const response = await apiClient.post(`/api/farmer/products/${farmerId}`, payload);
+  // Backend infers farmerId from authenticated user
+  const response = await apiClient.post("/api/farmer/products", payload);
   const createdProduct = sanitizeProduct(extractResponseData(response)?.product || extractResponseData(response) || payload);
 
   return {

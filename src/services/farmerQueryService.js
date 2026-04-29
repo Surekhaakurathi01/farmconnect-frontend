@@ -75,7 +75,8 @@ const writeLocalQueries = (queries) => {
 
 export const fetchFarmerQueries = async (farmerId, queryExamples = []) => {
   try {
-    const response = await apiClient.get(`/api/farmer/advice-requests/${farmerId}`);
+    // Backend infers farmerId from authenticated user
+    const response = await apiClient.get("/api/farmer/advice-requests");
     const remoteQueries = extractList(extractResponseData(response)).map(sanitizeQuery);
     if (remoteQueries.length > 0) {
       writeLocalQueries(remoteQueries);
@@ -108,7 +109,8 @@ export const submitFarmerQuery = async ({ farmerId, queryText, queryImage, query
   };
 
   try {
-    const response = await apiClient.post(`/api/farmer/advice-requests/${farmerId}`, payload);
+    // Backend infers farmerId from authenticated user
+    const response = await apiClient.post("/api/farmer/advice-requests", payload);
     const createdQuery = sanitizeQuery(extractResponseData(response) || payload);
     const updatedLocalQueries = [createdQuery, ...readLocalQueries()];
     writeLocalQueries(updatedLocalQueries);
@@ -131,5 +133,31 @@ export const submitFarmerQuery = async ({ farmerId, queryText, queryImage, query
     return {
       createdQuery,
     };
+  }
+};
+
+// ============ FARMER PROFILE ============
+
+/**
+ * Get farmer profile
+ */
+export const getFarmerProfile = async () => {
+  try {
+    const response = await apiClient.get("/api/farmer/profile");
+    return extractResponseData(response);
+  } catch (error) {
+    return { success: false, message: error?.response?.data?.message || "Failed to fetch farmer profile" };
+  }
+};
+
+/**
+ * Create or update farmer profile
+ */
+export const updateFarmerProfile = async (profileData) => {
+  try {
+    const response = await apiClient.post("/api/farmer/profile", profileData);
+    return extractResponseData(response);
+  } catch (error) {
+    return { success: false, message: error?.response?.data?.message || "Failed to update farmer profile" };
   }
 };

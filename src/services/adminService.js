@@ -204,6 +204,32 @@ export const updateAnnouncement = async (announcementId, updates) => {
   return { success: true, updatedAnnouncements: updated };
 };
 
+// ============ ADMIN PROFILE ============
+
+/**
+ * Get admin profile
+ */
+export const getAdminProfile = async () => {
+  try {
+    const response = await apiClient.get("/api/admin/profile");
+    return extractResponseData(response);
+  } catch (error) {
+    return { success: false, message: error?.response?.data?.message || "Failed to fetch admin profile" };
+  }
+};
+
+/**
+ * Create or update admin profile
+ */
+export const updateAdminProfile = async (profileData) => {
+  try {
+    const response = await apiClient.post("/api/admin/profile", profileData);
+    return extractResponseData(response);
+  } catch (error) {
+    return { success: false, message: error?.response?.data?.message || "Failed to update admin profile" };
+  }
+};
+
 // ============ HELPERS ============
 
 const sanitizeMetrics = (metrics) => {

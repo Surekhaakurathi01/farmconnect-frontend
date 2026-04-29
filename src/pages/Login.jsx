@@ -14,6 +14,7 @@ const ROLE_HOME_MAP = {
 const normalizeEmail = (value) => value.trim().toLowerCase();
 const normalizeRole = (value) => (value || "").toUpperCase();
 const likelyVerificationError = (message) => /verify|verification|otp/i.test(String(message || ""));
+const isNetworkError = (error) => String(error?.message || "").toLowerCase() === "network error";
 
 const buildLoggedInUser = (responseData, fallbackEmail, fallbackRole) => ({
   id: responseData?.id || responseData?.user?.id || null,
@@ -105,22 +106,21 @@ function Login() {
         return;
       }
 
-      if (!data.token) {
-        setError("Login failed: missing access token from server.");
-        return;
-      }
-
       persistProfile(user);
 
-      persistAuthSession({ user, token: data.token });
+      persistAuthSession({
+        user,
+        token: data.token || data.accessToken || data.jwt || data.authToken || null,
+      });
 
       navigate(ROLE_HOME_MAP[user.role] || "/public-dashboard");
 
     } catch (loginError) {
-      const message =
-        loginError?.response?.data?.message ||
-        loginError?.message ||
-        "Invalid credentials. Please try again.";
+      const message = loginError?.response?.data?.message ||
+        (isNetworkError(loginError)
+          ? `Cannot reach the backend API at ${import.meta.env.VITE_API_BASE_URL || "http://localhost:8080"}. Make sure the backend is running and CORS allows requests from this frontend.`
+          : loginError?.message ||
+            "Invalid credentials. Please try again.");
 
       if (likelyVerificationError(message)) {
         setPendingVerificationEmail(normalizedEmail);

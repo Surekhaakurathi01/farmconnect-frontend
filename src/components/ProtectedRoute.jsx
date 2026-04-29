@@ -1,5 +1,5 @@
 import { Navigate } from "react-router-dom";
-import { clearAuthSession, getStoredAuthUser, getStoredToken } from "../services/apiClient";
+import { clearAuthSession, getStoredAuthUser } from "../services/apiClient";
 
 const roleHomeMap = {
   FARMER: "/farmer",
@@ -9,7 +9,6 @@ const roleHomeMap = {
 };
 
 function ProtectedRoute({ children, allowedRoles }) {
-  const token = getStoredToken();
   const user = getStoredAuthUser();
 
   if (!user) {
@@ -22,7 +21,7 @@ function ProtectedRoute({ children, allowedRoles }) {
   const isAuthorized =
     typeof user.isAuthorized === "boolean" ? user.isAuthorized : accountStatus === "ACTIVE";
 
-  if (!token || !isEmailVerified || !isAuthorized || accountStatus !== "ACTIVE") {
+  if (!isEmailVerified || !isAuthorized || accountStatus !== "ACTIVE") {
     clearAuthSession();
     return <Navigate to="/" replace />;
   }

@@ -25,6 +25,7 @@ const toUserResponse = (user) => ({
 const toAuthResponse = (responseData, fallbackUser = null) => {
   const user = responseData?.user || responseData || fallbackUser || {};
   const normalizedUser = toUserResponse(user);
+  const token = responseData?.token || user?.token || null;
 
   const requiresEmailVerification =
     typeof responseData?.requiresEmailVerification === "boolean"
@@ -34,7 +35,7 @@ const toAuthResponse = (responseData, fallbackUser = null) => {
   return {
     data: {
       user: normalizedUser,
-      token: responseData?.token || responseData?.accessToken || null,
+      token,
       message: responseData?.message || "",
       requiresEmailVerification,
     },
@@ -67,21 +68,42 @@ export const loginUser = async (credentials) => {
   return toAuthResponse(extractResponseData(response));
 };
 
+const tryAuthPostVariants = async (attempts) => {
+  let lastError;
+
+  for (const attempt of attempts) {
+    try {
+      return await apiClient.post(attempt.path, attempt.body ?? null, {
+        skipAuth: true,
+        ...(attempt.params ? { params: attempt.params } : {}),
+      });
+    } catch (error) {
+      lastError = error;
+    }
+  }
+
+  throw lastError;
+};
+
 export const resendOtp = async (email) => {
   const normalizedEmail = normalizeEmail(email || "");
-  return apiClient.post("/api/auth/resend-otp", null, {
-    params: { email: normalizedEmail },
-    skipAuth: true,
-  });
+  return tryAuthPostVariants([
+    { path: "/api/auth/resend-otp", params: { email: normalizedEmail } },
+    { path: "/api/auth/resend-otp", body: { email: normalizedEmail } },
+    { path: "/api/auth/resend-verification", body: { email: normalizedEmail } },
+    { path: "/api/auth/send-otp", body: { email: normalizedEmail } },
+  ]);
 };
 
 export const verifyOtp = async (email, otp) => {
   const normalizedEmail = normalizeEmail(email || "");
   const normalizedOtp = String(otp || "").trim();
-  return apiClient.post("/api/auth/verify-otp", null, {
-    params: { email: normalizedEmail, otp: normalizedOtp },
-    skipAuth: true,
-  });
+  return tryAuthPostVariants([
+    { path: "/api/auth/verify-otp", params: { email: normalizedEmail, otp: normalizedOtp } },
+    { path: "/api/auth/verify-otp", body: { email: normalizedEmail, otp: normalizedOtp } },
+    { path: "/api/auth/verify-email-otp", body: { email: normalizedEmail, otp: normalizedOtp } },
+    { path: "/api/auth/verify-email", body: { email: normalizedEmail, otp: normalizedOtp } },
+  ]);
 };
 
 export const resendVerificationEmail = resendOtp;
