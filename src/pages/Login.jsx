@@ -118,7 +118,7 @@ function Login() {
     } catch (loginError) {
       const message = loginError?.response?.data?.message ||
         (isNetworkError(loginError)
-          ? `Cannot reach the backend API at ${import.meta.env.VITE_API_BASE_URL || "http://localhost:8080"}. Make sure the backend is running and CORS allows requests from this frontend.`
+          ? "Cannot reach the backend API at https://farmconnect-backend--neretisaiswetha.replit.app. Make sure the backend is reachable and CORS allows requests from this frontend."
           : loginError?.message ||
             "Invalid credentials. Please try again.");
 
